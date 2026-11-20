@@ -1,0 +1,170 @@
+<title>{{TITLE}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: sticky progress bar on top, one block per camera clip, a grid of crops with a one-tap class bar under each. */
+:root{
+  --bg:#eef0ec; --surface:#ffffff; --ink:#1b1f1c; --muted:#66706a; --line:#d5dad4;
+  --fox:#e2551b; --dog:#2f8f4e; --cat:#2f6fd0; --person:#8e44ad; --junk:#8a8f8c; --unset:#c99a06;
+  --fox-soft:#fbe3d6; --display:"Onest",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark; --bg:#121513; --surface:#1b1f1c; --ink:#e7ebe6; --muted:#97a19a; --line:#2c332e;
+  --fox:#ff7a3d; --dog:#55c27a; --cat:#6aa0ff; --person:#c07ee0; --junk:#7b827e; --unset:#f2c230; --fox-soft:#3a2216;}}
+:root[data-theme="dark"]{
+  color-scheme:dark; --bg:#121513; --surface:#1b1f1c; --ink:#e7ebe6; --muted:#97a19a; --line:#2c332e;
+  --fox:#ff7a3d; --dog:#55c27a; --cat:#6aa0ff; --person:#c07ee0; --junk:#7b827e; --unset:#f2c230; --fox-soft:#3a2216;}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--display);padding:0 16px 80px}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line);
+  padding-block:12px;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center}
+h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em}
+h1 em{font-style:normal;color:var(--fox)}
+.stats{font-family:var(--mono);font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;display:flex;gap:14px;flex-wrap:wrap}
+.stats b{color:var(--ink);font-weight:600}
+.bar{flex-basis:100%;height:4px;background:var(--line);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--dog);width:0;transition:width .3s}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#save{font-family:var(--mono);font-size:12px;color:var(--muted)}
+#save.err{color:var(--fox)}
+.help{max-width:70ch;color:var(--muted);margin:14px 0 4px;font-size:14px}
+.legend{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 16px}
+.chip{font:600 12px var(--mono);padding:3px 8px;border-radius:99px;color:#fff;letter-spacing:.02em}
+button{font:600 13px var(--display);border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  padding:7px 12px;border-radius:8px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button:focus-visible{outline:3px solid var(--cat);outline-offset:2px}
+button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+section.clip{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:14px}
+section.clip.focus{border-color:var(--fox);box-shadow:0 0 0 1px var(--fox)}
+section.clip.done{opacity:.55}
+.ch{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:10px}
+.ch .t{font:600 14px var(--mono);font-variant-numeric:tabular-nums}
+.ch .n{font-size:13px;color:var(--muted)}
+.ch .tag{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--fox);background:var(--fox-soft);padding:2px 7px;border-radius:4px}
+.ch .acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:10px;align-items:start}
+.cell{display:flex;flex-direction:column;border:3px solid var(--unset);border-radius:9px;overflow:hidden;background:var(--surface)}
+.pic{position:relative;background:#000;aspect-ratio:1;width:100%;max-width:100%;min-height:0;overflow:hidden;flex:none}
+.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;max-width:none}
+.pic .lab{position:absolute;left:0;right:0;bottom:0;font:600 12px var(--mono);color:#fff;padding:3px 6px;display:flex;justify-content:space-between;gap:4px;background:var(--unset)}
+.pic .g{font-weight:400;opacity:.85;font-size:10px;align-self:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell.small .pic::after{content:"мелкий";position:absolute;top:4px;right:4px;font:600 10px var(--mono);background:rgba(0,0,0,.65);color:#fff;padding:1px 5px;border-radius:3px}
+.pick{display:grid;grid-template-columns:repeat(6,1fr)}
+.pick button{border:0;border-radius:0;border-left:1px solid var(--line);padding:6px 0;font-size:19px;line-height:1;background:var(--surface);min-height:38px}
+.pick button:first-child{border-left:0}
+.pick button[aria-pressed="true"]{background:var(--sel);box-shadow:inset 0 -3px 0 rgba(0,0,0,.25)}
+.k-fox{--sel:var(--fox)}.k-dog{--sel:var(--dog)}.k-cat{--sel:var(--cat)}.k-person{--sel:var(--person)}.k-junk{--sel:var(--junk)}.k-skip{--sel:var(--ink)}
+.cell.k-fox,.cell.k-dog,.cell.k-cat,.cell.k-person,.cell.k-junk,.cell.k-skip{border-color:var(--sel)}
+.cell.k-fox .lab,.cell.k-dog .lab,.cell.k-cat .lab,.cell.k-person .lab,.cell.k-junk .lab{background:var(--sel)}
+.cell.k-skip .lab{background:var(--ink);color:var(--bg)}
+.cell.k-junk img{opacity:.35}.cell.k-skip img{filter:blur(2px);opacity:.6}
+.cell.k-unset .lab{color:#1b1f1c}
+#banner{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--fox-soft);color:var(--ink);font-size:14px}
+@media (max-width:480px){.grid{grid-template-columns:repeat(2,1fr)}.tools{margin-left:0}}
+@media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+
+<header>
+  <h1>{{H1}}</h1>
+  <div class="stats"><span>клипов проверено <b id="sDone">0</b>/<b id="sClips">0</b></span><span>лис <b id="sFox" style="color:var(--fox)">0</b></span><span>не решено <b id="sUnset">0</b></span></div>
+  <div class="tools">
+    <label for="hideDone" style="font-size:13px;color:var(--muted)"><input type="checkbox" id="hideDone"> скрыть проверенные</label>
+    <span id="save">загрузка…</span>
+  </div>
+  <div class="bar"><i id="barFill"></i></div>
+</header>
+
+<p class="help">{{HELP}}</p>
+<div class="legend" id="legend"></div>
+<div id="banner" hidden></div>
+<main id="list"></main>
+
+<script id="data" type="application/json">/*DATA*/[]</script>
+<script>
+const CLIPS = JSON.parse(document.getElementById('data').textContent);
+// Кнопки под картинкой: значок, класс, подпись
+const OPTS = [['🦊','fox','лиса'],['🐕','dog','собака'],['🐈','cat','кошка'],['🚶','person','человек'],['🗑️','junk','мусор'],['❓','skip','непонятно']];
+const NAME = Object.fromEntries(OPTS.map(o=>[o[1],o[2]])); NAME.unset='???';
+// state[clipId] = {labels:{boxId:cls}, done:bool}
+const state = {};
+for (const c of CLIPS) state[c.id] = {labels:Object.fromEntries(c.boxes.map(b=>[b.id, b.def==='?'?'unset':b.def])), done:false};
+let db = null; const timers = {};
+
+legend.innerHTML = OPTS.map(([i,k,n])=>`<span class="chip k-${k}" style="background:var(--sel)">${i} ${n}</span>`).join('')
+  + '<span class="chip" style="background:var(--unset);color:#1b1f1c">??? не решено</span>';
+
+function setSave(t, err){const s=document.getElementById('save');s.textContent=t;s.classList.toggle('err',!!err)}
+function stats(){
+  let done=0,fox=0,unset=0;
+  for(const c of CLIPS){const s=state[c.id];if(s.done)done++;for(const v of Object.values(s.labels)){if(v==='fox')fox++;if(v==='unset')unset++}}
+  sDone.textContent=done;sClips.textContent=CLIPS.length;sFox.textContent=fox;sUnset.textContent=unset;
+  barFill.style.width=(CLIPS.length?100*done/CLIPS.length:0)+'%';
+}
+
+function render(){
+  const list=document.getElementById('list');list.textContent='';
+  const hide=document.getElementById('hideDone').checked;
+  for(const c of CLIPS){
+    const s=state[c.id]; if(hide&&s.done) continue;
+    const sec=document.createElement('section');sec.className='clip'+(c.focus?' focus':'')+(s.done?' done':'');sec.id='c_'+c.id;
+    const h=document.createElement('div');h.className='ch';
+    h.innerHTML=`<span class="t"></span>${c.focus?'<span class="tag">лиса со шпицами</span>':''}<span class="n"></span><span class="acts"></span>`;
+    h.querySelector('.t').textContent=c.label;h.querySelector('.n').textContent=c.boxes.length+' рамок';
+    const acts=h.querySelector('.acts');
+    const allDog=document.createElement('button');allDog.textContent='Все — собаки';
+    allDog.onclick=()=>{for(const b of c.boxes)s.labels[b.id]='dog';s.done=true;persist(c.id);render()};
+    const ok=document.createElement('button');ok.className='primary';
+    ok.textContent=s.done?'Открыть снова':'Клип проверен';
+    ok.onclick=()=>{if(!s.done&&Object.values(s.labels).includes('unset')){banner(`В клипе ${c.label} есть жёлтые картинки: реши, кто там.`);return}
+      s.done=!s.done;persist(c.id);render()};
+    acts.append(allDog,ok);
+    const g=document.createElement('div');g.className='grid';
+    for(const b of c.boxes){
+      const cell=document.createElement('div');
+      cell.innerHTML=`<div class="pic"><img alt="" loading="lazy"><span class="lab"><span class="v"></span><span class="g"></span></span></div><div class="pick"></div>`;
+      cell.querySelector('img').src='data:image/jpeg;base64,'+b.src;
+      cell.querySelector('.g').textContent=b.guess;
+      const pick=cell.querySelector('.pick'), btns={};
+      const paint=()=>{const v=s.labels[b.id];cell.className='cell k-'+v+(b.small?' small':'');
+        cell.querySelector('.v').textContent=NAME[v];for(const k in btns)btns[k].setAttribute('aria-pressed',k===v)};
+      for(const [icon,k,n] of OPTS){
+        const btn=document.createElement('button');btn.textContent=icon;btn.title=n;btn.setAttribute('aria-label',n);btn.className='k-'+k;
+        btn.onclick=()=>{s.labels[b.id]=k;if(s.done){s.done=false;sec.classList.remove('done');ok.textContent='Клип проверен'}paint();persist(c.id)};
+        btns[k]=btn;pick.append(btn);
+      }
+      paint();g.append(cell);
+    }
+    sec.append(h,g);list.append(sec);
+  }
+  stats();
+}
+function banner(t){const b=document.getElementById('banner');b.textContent=t;b.hidden=!t;if(t)setTimeout(()=>{b.hidden=true},5000)}
+
+// Одна запись на клип; частые тапы склеиваются в одну запись
+function persist(id){
+  stats();
+  if(!db){setSave('не сохраняется: нет базы',true);return}
+  clearTimeout(timers[id]);setSave('сохраняю…');
+  timers[id]=setTimeout(async()=>{
+    try{await db.collection('review').doc(id).set({labels:{...state[id].labels},done:state[id].done,at:Date.now()});setSave('сохранено')}
+    catch(e){setSave('ошибка сохранения: '+(e.message||e.code),true)}
+  },700);
+}
+
+document.getElementById('hideDone').onchange=render;
+render();
+
+(async()=>{
+  const timeout=setTimeout(()=>setSave('база не отвечает — ответы не сохранятся',true),10000);
+  try{
+    db = await window.claude?.use?.('db');
+    if(!db){clearTimeout(timeout);setSave('сохранение недоступно в этом окне',true);return}
+    const snap = await db.collection('review').limit(1000).get();
+    clearTimeout(timeout);
+    for(const d of snap.docs){const s=state[d.id],v=d.data();if(!s||!v)continue;
+      Object.assign(s.labels, v.labels||{}); s.done=!!v.done;}
+    render(); setSave(snap.size?`загружено: ${snap.size} клипов`:'готово к разметке');
+  }catch(e){clearTimeout(timeout);setSave('ошибка базы: '+(e.message||e.code),true)}
+})();
+</script>

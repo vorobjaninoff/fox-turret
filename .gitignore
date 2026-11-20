@@ -8,3 +8,6 @@ out/
 *.part
 __pycache__/
 .DS_Store
+dataset/
+runs/
+footage/
