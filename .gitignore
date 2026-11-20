@@ -1,0 +1,10 @@
+.venv/
+.env
+clips/
+test videos/
+out/
+*.pt
+*.ts
+*.part
+__pycache__/
+.DS_Store
