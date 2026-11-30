@@ -11,3 +11,5 @@ __pycache__/
 dataset/
 runs/
 footage/
+.pio/
+firmware/include/secrets.h
