@@ -7,6 +7,7 @@
 //   /fire?ms=1200                  — открыть клапан на N миллисекунд
 //   /park                          — вернуться в парковочное положение
 //   /config?speed=40               — сменить скорость по умолчанию (запоминается и после выключения)
+//   /                              — страница управления для телефона (firmware/include/web_ui.h)
 //
 // Правила безопасности живут ЗДЕСЬ и не зависят от компа:
 //   1. Клапан открыт не дольше VALVE_MAX_MS, что бы ни попросили.
@@ -29,6 +30,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include "secrets.h"
+#include "web_ui.h"
 #include "soc/gpio_periph.h"
 #include "soc/io_mux_reg.h"
 
@@ -226,18 +228,22 @@ void updateTemperature() {
 
 // ---------- Ответы компу ----------
 void sendStatus(int code, const char *result) {
-  char buf[512];
+  char buf[768];
   char tempStr[16];
   if (tempValid) snprintf(tempStr, sizeof(tempStr), "%.1f", tempC);
   else strcpy(tempStr, "null");
   snprintf(buf, sizeof(buf),
            "{\"result\":\"%s\",\"pan\":%.1f,\"tilt\":%.1f,\"target_pan\":%.1f,\"target_tilt\":%.1f,"
            "\"speed\":%.0f,\"servos_on\":%s,"
-           "\"valve_open\":%s,\"cooldown_ms\":%u,\"temp_c\":%s,\"frost_block\":%s,\"uptime_s\":%u}\n",
+           "\"valve_open\":%s,\"cooldown_ms\":%u,\"temp_c\":%s,\"frost_block\":%s,\"uptime_s\":%u,"
+           "\"pan_min\":%.0f,\"pan_max\":%.0f,\"tilt_min\":%.0f,\"tilt_max\":%.0f,"
+           "\"park_pan\":%.0f,\"park_tilt\":%.0f,\"fire_max_ms\":%u,\"speed_min\":%.0f,\"speed_max\":%.0f}\n",
            result, curPan, curTilt, tgtPan, tgtTilt,
            defaultSpeed, servosOn ? "true" : "false",
            valveOpen ? "true" : "false", (unsigned)cooldownLeft(), tempStr,
-           frostBlocked() ? "true" : "false", (unsigned)(millis() / 1000));
+           frostBlocked() ? "true" : "false", (unsigned)(millis() / 1000),
+           PAN_MIN, PAN_MAX, TILT_MIN, TILT_MAX, PAN_PARK, TILT_PARK, (unsigned)VALVE_MAX_MS,
+           SPEED_MIN, SPEED_MAX);
   server.send(code, "application/json", buf);
 }
 
@@ -268,12 +274,12 @@ void handleConfig() {
   sendStatus(200, "ok");
 }
 
-void handleFire() {
-  touch();
-  if (valveOpen) return sendStatus(409, "refused_already_firing");
-  if (frostBlocked()) return sendStatus(409, "refused_frost");
-  if (cooldownLeft() > 0) return sendStatus(409, "refused_cooldown");
-  uint32_t ms = constrain(server.arg("ms").toInt(), (long)VALVE_MIN_MS, (long)VALVE_MAX_MS);
+// Выстрел со всеми проверками. Возвращает "fired" или причину отказа.
+const char *tryFire(long requestedMs) {
+  if (valveOpen) return "refused_already_firing";
+  if (frostBlocked()) return "refused_frost";
+  if (cooldownLeft() > 0) return "refused_cooldown";
+  uint32_t ms = constrain(requestedMs, (long)VALVE_MIN_MS, (long)VALVE_MAX_MS);
   valveDuration = ms;
   valveOpenedAt = millis();
   hasFired = true;
@@ -282,7 +288,52 @@ void handleFire() {
   valveFailsafe.once_ms(ms, closeValve);
   digitalWrite(PIN_VALVE, HIGH);
   Serial.printf("ВЫСТРЕЛ %u мс\n", (unsigned)ms);
-  sendStatus(200, "fired");
+  return "fired";
+}
+
+void handleFire() {
+  touch();
+  const char *r = tryFire(server.arg("ms").toInt());
+  sendStatus(strcmp(r, "fired") == 0 ? 200 : 409, r);
+}
+
+// ---------- Wi-Fi: почему не подключились ----------
+const char *wifiReasonText(uint8_t r) {
+  switch (r) {
+    case WIFI_REASON_NO_AP_FOUND: return "сеть не найдена (имя не то, или она только 5 ГГц)";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_AUTH_EXPIRE: return "роутер отклонил вход";
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT: return "неверный пароль (или WPA3-only)";
+    case WIFI_REASON_ASSOC_FAIL:
+    case WIFI_REASON_ASSOC_EXPIRE: return "роутер не принял подключение";
+    case WIFI_REASON_BEACON_TIMEOUT: return "потерян сигнал";
+    default: return "другое";
+  }
+}
+
+void onWifiDisconnected(arduino_event_id_t, arduino_event_info_t info) {
+  static uint32_t lastPrint = 0;
+  if (millis() - lastPrint < 5000) return;  // не заваливать лог при переподключениях
+  lastPrint = millis();
+  uint8_t r = info.wifi_sta_disconnected.reason;
+  Serial.printf("Wi-Fi: не подключились, код %u — %s\n", r, wifiReasonText(r));
+}
+
+// Видит ли плата нашу сеть: канал, сила сигнала, тип защиты.
+void wifiScan() {
+  Serial.println("wifi: ищу сети...");
+  int n = WiFi.scanNetworks();
+  bool found = false;
+  for (int i = 0; i < n; i++) {
+    if (WiFi.SSID(i) != WIFI_SSID) continue;
+    found = true;
+    Serial.printf("wifi: наша сеть видна: канал %d, сигнал %d дБм, защита %d\n",
+                  WiFi.channel(i), WiFi.RSSI(i), (int)WiFi.encryptionType(i));
+  }
+  if (!found) Serial.printf("wifi: нашей сети среди %d найденных НЕТ (только 5 ГГц? опечатка в имени?)\n", n);
+  Serial.printf("wifi: статус %d (3 = подключено)\n", (int)WiFi.status());
+  WiFi.scanDelete();
 }
 
 // ---------- Команды по USB (для отладки на столе, без Wi-Fi) ----------
@@ -292,6 +343,7 @@ void handleFire() {
 //   park            — в парковку
 //   status          — ответ: pos <pan> <tilt> speed <°/с> servos <on|off>
 //   hold 1 / hold 0 — держать сервы включёнными (калибровка) / снова отпускать в парковке
+//   fire 300        — выстрел на 300 мс (все проверки те же, что по Wi-Fi)
 // Считаются «связью с компом», поэтому через WATCHDOG_MS тишины турель паркуется.
 void handleSerial() {
   static String line;
@@ -315,11 +367,17 @@ void handleSerial() {
       touch();
       Serial.printf("pos %.1f %.1f speed %.0f servos %s up %lu\n", curPan, curTilt, defaultSpeed,
                     servosOn ? "on" : "off", (unsigned long)millis());
+    } else if (sscanf(line.c_str(), "fire %f", &s) == 1) {
+      touch();
+      const char *r = tryFire((long)s);
+      if (strcmp(r, "fired") != 0) Serial.printf("отказ: %s (пауза ещё %u мс)\n", r, (unsigned)cooldownLeft());
     } else if (sscanf(line.c_str(), "hold %f", &s) == 1) {
       touch();
       holdOn = s != 0;
       if (holdOn) servosAttach();  // сразу взять сервы в руки — в текущей позиции
       Serial.printf("ok: hold %s\n", holdOn ? "on" : "off");
+    } else if (line == "wifi") {
+      wifiScan();
     } else if (line == "diag") {
       // Что реально подключено к ножкам серв: 256 = обычный выход (сигнала нет), иначе — генератор ШИМ.
       touch();
@@ -336,7 +394,7 @@ void handleSerial() {
       }
       Serial.printf("diag задано: pan %d мкс, tilt %d мкс, сервы %s\n", panUs, tiltUs, servosOn ? "on" : "off");
     } else if (line.length() > 0) {
-      Serial.println("не понял. Команды: aim <pan> <tilt> [скорость] | speed <°/с> | park | status | hold 1|0 | diag");
+      Serial.println("не понял. Команды: aim <pan> <tilt> [скорость] | speed <°/с> | park | status | hold 1|0 | fire <мс> | diag | wifi");
     }
     line = "";
   }
@@ -382,11 +440,14 @@ void setup() {
   tempSensor.begin();
   tempSensor.setWaitForConversion(false);  // не ждать датчик, чтобы цикл не замирал
 
+  WiFi.setHostname("turret");  // так плата видна в роутере (до WiFi.mode)
   WiFi.mode(WIFI_STA);
+  WiFi.onEvent(onWifiDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.printf("Wi-Fi: подключаюсь к «%s»...\n", WIFI_SSID);
 
+  server.on("/", []() { server.send_P(200, "text/html; charset=utf-8", WEB_UI_HTML); });
   server.on("/status", handleStatus);
   server.on("/aim", handleAim);
   server.on("/park", handlePark);
