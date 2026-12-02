@@ -60,6 +60,8 @@ section.clip.done{opacity:.55}
 .cell.k-skip .lab{background:var(--ink);color:var(--bg)}
 .cell.k-junk img{opacity:.35}.cell.k-skip img{filter:blur(2px);opacity:.6}
 .cell.k-unset .lab{color:#1b1f1c}
+.ai{font:600 11px var(--mono);padding:3px 6px;border-top:1px solid var(--line);color:var(--muted);display:flex;justify-content:space-between}
+.ai.same{color:var(--dog)}.ai.diff{color:var(--fox);background:var(--fox-soft)}
 #banner{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--fox-soft);color:var(--ink);font-size:14px}
 @media (max-width:480px){.grid{grid-template-columns:repeat(2,1fr)}.tools{margin-left:0}}
 @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
@@ -67,9 +69,10 @@ section.clip.done{opacity:.55}
 
 <header>
   <h1>{{H1}}</h1>
-  <div class="stats"><span>клипов проверено <b id="sDone">0</b>/<b id="sClips">0</b></span><span>лис <b id="sFox" style="color:var(--fox)">0</b></span><span>не решено <b id="sUnset">0</b></span></div>
+  <div class="stats"><span>клипов проверено <b id="sDone">0</b>/<b id="sClips">0</b></span><span>лис <b id="sFox" style="color:var(--fox)">0</b></span><span>не решено <b id="sUnset">0</b></span><span id="sAiBox" hidden>совпало с Claude <b id="sAi">0</b>/<b id="sAiN">0</b></span></div>
   <div class="tools">
     <label for="hideDone" style="font-size:13px;color:var(--muted)"><input type="checkbox" id="hideDone"> скрыть проверенные</label>
+    <button id="export" title="Файл с ответами — если база недоступна (страница открыта локально)">Скачать ответы</button>
     <span id="save">загрузка…</span>
   </div>
   <div class="bar"><i id="barFill"></i></div>
@@ -98,6 +101,8 @@ function setSave(t, err){const s=document.getElementById('save');s.textContent=t
 function stats(){
   let done=0,fox=0,unset=0;
   for(const c of CLIPS){const s=state[c.id];if(s.done)done++;for(const v of Object.values(s.labels)){if(v==='fox')fox++;if(v==='unset')unset++}}
+  let ai=0,aiN=0;for(const c of CLIPS)for(const b of c.boxes){const v=state[c.id].labels[b.id];if(b.ai&&v!=='unset'){aiN++;if(v===b.ai)ai++}}
+  sAiBox.hidden=!CLIPS.some(c=>c.boxes.some(b=>b.ai));sAi.textContent=ai;sAiN.textContent=aiN;
   sDone.textContent=done;sClips.textContent=CLIPS.length;sFox.textContent=fox;sUnset.textContent=unset;
   barFill.style.width=(CLIPS.length?100*done/CLIPS.length:0)+'%';
 }
@@ -118,16 +123,20 @@ function render(){
     ok.textContent=s.done?'Открыть снова':'Клип проверен';
     ok.onclick=()=>{if(!s.done&&Object.values(s.labels).includes('unset')){banner(`В клипе ${c.label} есть жёлтые картинки: реши, кто там.`);return}
       s.done=!s.done;persist(c.id);render()};
-    acts.append(allDog,ok);
+    const restJunk=document.createElement('button');restJunk.textContent='Остальные — мусор';
+    restJunk.onclick=()=>{for(const b of c.boxes)if(s.labels[b.id]==='unset')s.labels[b.id]='junk';persist(c.id);render()};
+    acts.append(allDog,restJunk,ok);
     const g=document.createElement('div');g.className='grid';
     for(const b of c.boxes){
       const cell=document.createElement('div');
-      cell.innerHTML=`<div class="pic"><img alt="" loading="lazy"><span class="lab"><span class="v"></span><span class="g"></span></span></div><div class="pick"></div>`;
+      cell.innerHTML=`<div class="pic"><img alt="" loading="lazy"><span class="lab"><span class="v"></span><span class="g"></span></span></div><div class="pick"></div><div class="ai" hidden></div>`;
       cell.querySelector('img').src='data:image/jpeg;base64,'+b.src;
       cell.querySelector('.g').textContent=b.guess;
       const pick=cell.querySelector('.pick'), btns={};
       const paint=()=>{const v=s.labels[b.id];cell.className='cell k-'+v+(b.small?' small':'');
-        cell.querySelector('.v').textContent=NAME[v];for(const k in btns)btns[k].setAttribute('aria-pressed',k===v)};
+        cell.querySelector('.v').textContent=NAME[v];
+        const aiEl=cell.querySelector('.ai');if(b.ai){aiEl.hidden=v==='unset';const ic=(OPTS.find(o=>o[1]===b.ai)||['?'])[0];
+          aiEl.className='ai '+(v===b.ai?'same':'diff');aiEl.innerHTML=`<span>Claude: ${ic} ${NAME[b.ai]}</span><span>${v===b.ai?'✓':'✗'}</span>`}for(const k in btns)btns[k].setAttribute('aria-pressed',k===v)};
       for(const [icon,k,n] of OPTS){
         const btn=document.createElement('button');btn.textContent=icon;btn.title=n;btn.setAttribute('aria-label',n);btn.className='k-'+k;
         btn.onclick=()=>{s.labels[b.id]=k;if(s.done){s.done=false;sec.classList.remove('done');ok.textContent='Клип проверен'}paint();persist(c.id)};
@@ -153,6 +162,9 @@ function persist(id){
 }
 
 document.getElementById('hideDone').onchange=render;
+document.getElementById('export').onclick=()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));
+  a.download='review_labels.json';a.click();URL.revokeObjectURL(a.href)};
 render();
 
 (async()=>{

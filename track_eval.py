@@ -39,7 +39,7 @@ def run(args):
     print(f"Клипов: {len(clips)}")
     model = YOLO(args.model)
     device = pick_device()
-    with open(OUT, "w") as out:
+    with open(args.out, "w") as out:
         for i, clip in enumerate(clips, 1):
             model.predictor = None  # новый клип — трекер с нуля
             dets = []
@@ -85,7 +85,7 @@ def fire_events(rec, t, k, n, move=10, min_side=30):
 
 
 def rules(args):
-    recs = [json.loads(line) for line in open(OUT)]
+    recs = [json.loads(line) for line in open(args.out)]
     # Правда по клипу — из ручной разметки: есть ли в клипе размеченная лиса / шпиц
     from make_dataset import collect
     truth = defaultdict(set)
@@ -112,6 +112,8 @@ if __name__ == "__main__":
     r.add_argument("--days", nargs="+", required=True)
     r.add_argument("--fps", type=float, default=10)
     r.add_argument("--model", default="runs/fox_v1/weights/best.pt")
-    sub.add_parser("rules")
+    ru = sub.add_parser("rules")
+    for p in (r, ru):
+        p.add_argument("--out", default=str(OUT), help="файл с треками")
     a = ap.parse_args()
     run(a) if a.cmd == "run" else rules(a)

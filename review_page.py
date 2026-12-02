@@ -63,12 +63,17 @@ def main():
     ap.add_argument("--h1", default="Лиса <em>или</em> шпиц", help="заголовок на странице (можно с <em>)")
     ap.add_argument("--help-text", default="Под каждой картинкой выбери, кто это. Жёлтые модель не опознала — их решить обязательно. "
                     "Когда в клипе всё верно, жми «Клип проверен».")
+    ap.add_argument("--imgs", help="файл со списком кадров (из mine_tracks.py) — только они")
+    ap.add_argument("--ai", help="json {рамка: класс} — оценка Claude, показывается после ответа человека")
+    ap.add_argument("--no-defaults", action="store_true", help="все рамки не решены (без подсказки «dog» от модели)")
     ap.add_argument("-o", "--out", default="review.html")
     args = ap.parse_args()
 
+    ai = json.loads(Path(args.ai).read_text()) if args.ai else {}
+    only = set(Path(args.imgs).read_text().split()) if args.imgs else None
     clips = {}
     for f in (scan_frames(args) if args.scan else load_frames(args.only)):
-        if not f["boxes"]:
+        if not f["boxes"] or (only is not None and f["img"] not in only):
             continue
         clip = Path(f["clip"])
         start = int(clip.stem.split("_")[3])
@@ -84,9 +89,11 @@ def main():
         im = cv2.imread(str(CAND / f["img"]))
         for k, b in enumerate(f["boxes"]):
             # в id зашиты координаты рамки — так make_dataset найдёт её без исходного списка
+            box_id = f"{f['img'][:-4]}#{'_'.join(map(str, b['xyxy']))}"
             clips[cid]["boxes"].append({
-                "id": f"{f['img'][:-4]}#{'_'.join(map(str, b['xyxy']))}", "src": crop(im, b["xyxy"]), "guess": b["guess"],
-                "def": b["cls"], "small": max(b["xyxy"][2] - b["xyxy"][0], b["xyxy"][3] - b["xyxy"][1]) < 60,
+                "id": box_id, "src": crop(im, b["xyxy"]), "guess": b["guess"],
+                "def": "?" if args.no_defaults else b["cls"], "ai": ai.get(box_id),
+                "small": max(b["xyxy"][2] - b["xyxy"][0], b["xyxy"][3] - b["xyxy"][1]) < 60,
             })
     data = sorted(clips.values(), key=lambda c: (not c["focus"], c["t"]))  # сцену с лисой — наверх
     html = (TEMPLATE.read_text().replace("{{TITLE}}", args.title).replace("{{H1}}", args.h1)
