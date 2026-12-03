@@ -28,6 +28,8 @@
   .tag.fox { background:var(--fox); } .tag.dog { background:var(--dog); } .tag.person { background:var(--person); }
   .tag.cat { background:var(--cat); } .tag.fire { background:var(--fire); color:#fff; } .tag.motion { background:var(--motion); color:var(--text); }
   .info { width:100%; color:var(--dim); font-size:12px; }
+  .dl { flex:none; margin-left:auto; color:var(--text); text-decoration:none; border:1px solid var(--line);
+        border-radius:14px; padding:3px 10px; font-size:13px; }
   .empty { color:var(--dim); grid-column:1/-1; text-align:center; padding:40px 0; }
 </style>
 </head>
@@ -75,7 +77,9 @@ function render() {
     el.innerHTML = (e.jpg ? `<img loading="lazy" src="${src}.jpg" alt="">` : `<video preload="none" src="${src}.mp4"></video>`) +
       `<div class="meta"><span class="time">${e.time}</span>` +
       e.tags.map(t => `<span class="tag ${t}">${NAMES[t] || t}</span>`).join("") +
-      `<div class="info">${e.dur} с · ${e.mb} МБ${conf ? " · " + conf : ""}${e.fires ? " · выстрелов " + e.fires : ""} — нажми, чтобы смотреть</div></div>`;
+      `<div class="info">${e.dur} с · ${e.mb} МБ${conf ? " · " + conf : ""}${e.fires ? " · выстрелов " + e.fires : ""} — нажми на кадр, чтобы смотреть</div>` +
+      `<a class="dl" href="${src}.mp4?dl=1" download="fox_${day}_${e.name}.mp4">⬇ Скачать</a></div>`;
+    el.querySelector(".dl").onclick = ev => ev.stopPropagation();  // не запускать плеер
     el.onclick = () => {
       if (el.querySelector("video[controls]")) return;
       const v = document.createElement("video");

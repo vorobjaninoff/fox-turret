@@ -65,14 +65,16 @@ class Handler(BaseHTTPRequestHandler):
             elif parts[:2] == ["api", "events"] and len(parts) == 3 and DAY.match(parts[2]):
                 self.send(200, json.dumps(events(self.out, parts[2])).encode(), "application/json")
             elif parts[0] == "media" and len(parts) == 3 and DAY.match(parts[1]) and FILE.match(parts[2]):
-                self.file(self.out / parts[1] / parts[2])
+                dl = f"fox_{parts[1]}_{parts[2]}" if "dl" in parse_qs(u.query) else None
+                self.file(self.out / parts[1] / parts[2], dl)
             else:
                 self.send(404, b"not found", "text/plain")
         except (BrokenPipeError, ConnectionResetError):
             pass  # телефон перемотал видео или закрыл страницу
 
-    def file(self, p):
-        """Отдаёт файл с поддержкой Range — без неё видео в Safari на iPhone не играет и не перематывается."""
+    def file(self, p, download=None):
+        """Отдаёт файл с поддержкой Range — без неё видео в Safari на iPhone не играет и не перематывается.
+        download — имя файла: телефон сохранит его, а не откроет в плеере."""
         if not p.exists():
             return self.send(404, b"not found", "text/plain")
         size = p.stat().st_size
@@ -94,6 +96,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
         self.send_header("Content-Type", TYPES[p.suffix])
         self.send_header("Accept-Ranges", "bytes")
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Cache-Control", "max-age=3600")
         self.end_headers()
