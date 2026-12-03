@@ -71,11 +71,12 @@ class Camera:
 
 
 class Motion:
-    """Движение = заметное пятно переднего плана в 3 из последних 5 кадров (шум ИК и мотыльки так реже срабатывают)."""
+    """Движение = заметное пятно переднего плана в k из последних n кадров. Ветер в плюще и шум ИК дают короткие
+    вспышки; на ночи 02–03.12 требование 8 из 10 убрало ~3/4 пустых клипов, а все клипы с собаками остались."""
 
-    def __init__(self, min_area):
+    def __init__(self, min_area, k=8, n=10):
         self.bg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=32, detectShadows=False)
-        self.min_area, self.hist, self.n = min_area, deque(maxlen=5), 0
+        self.min_area, self.k, self.hist, self.n = min_area, k, deque(maxlen=n), 0
 
     def __call__(self, frame):
         g = cv2.GaussianBlur(cv2.cvtColor(cv2.resize(frame, (640, 360)), cv2.COLOR_BGR2GRAY), (5, 5), 0)
@@ -86,28 +87,53 @@ class Motion:
             return False
         cnts, _ = cv2.findContours(fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         self.hist.append(any(cv2.contourArea(c) >= self.min_area for c in cnts))
-        return sum(self.hist) >= 3
+        return sum(self.hist) >= self.k
 
 
 class FireRule:
-    """То же правило, что track_eval.fire_events, но по живому потоку: лиса уверенно в k из n кадров трека,
-    трек сдвинулся на move px, рамка не мельче min_side, людей в кадре нет. Не чаще раза на трек."""
+    """Онлайн-версия track_eval.fire_events с защитами из живых ночей (02–03.12):
+      * лиса уверенно в k из n кадров трека, трек сдвинулся на move px, рамка не мельче min_side;
+      * рамка не выше/шире max_frac кадра — лиса на этом ракурсе максимум ~0.3 кадра; огромная «лиса» —
+        человек вплотную к камере или засвет при смене день↔ИК;
+      * трек почти чистая лиса: «собака» не больше dog_share от голосов «лиса» — шпица модель то и дело зовёт
+        лисой, но в том же треке у него всегда мелькает собака; у настоящей лисы собаки 0;
+      * условие держится confirm секунд — за это время успевает опознаться человек, который сначала размыт;
+      * человека не было в кадре person_gap секунд и в самом треке он не мелькал никогда.
+    Не чаще раза на трек."""
 
-    def __init__(self, t, k=3, n=5, move=10, min_side=30):
-        self.t, self.k, self.move, self.min_side = t, k, move, min_side
+    def __init__(self, t, k=3, n=5, move=10, min_side=30, max_frac=0.45, dog_share=0.3, confirm=1.0,
+                 person_gap=5.0):
+        self.t, self.k, self.move, self.min_side, self.max_frac = t, k, move, min_side, max_frac
+        self.dog_share, self.confirm, self.person_gap = dog_share, confirm, person_gap
         self.hist = defaultdict(lambda: deque(maxlen=n))
-        self.start, self.fired = {}, set()
+        self.votes = defaultdict(lambda: {"fox": 0, "dog": 0, "person": 0})
+        self.start, self.since, self.fired = {}, {}, set()
+        self.last_person = -1e9
 
-    def __call__(self, dets):
-        people = any(c == "person" and cf >= 0.3 for _, c, cf, _ in dets)
+    def __call__(self, dets, now):
+        if any(c == "person" and cf >= 0.3 for _, c, cf, _ in dets):
+            self.last_person = now
         out = []
         for tid, cls, conf, (x1, y1, x2, y2) in dets:
             c = ((x1 + x2) / 2, (y1 + y2) / 2)
             self.start.setdefault(tid, c)
-            self.hist[tid].append(cls == "fox" and conf >= self.t)
+            big = y2 - y1 > self.max_frac * H or x2 - x1 > self.max_frac * W
+            fox = cls == "fox" and conf >= self.t and not big
+            self.hist[tid].append(fox)
+            v = self.votes[tid]
+            if fox:
+                v["fox"] += 1
+            elif cls in ("dog", "person") and conf >= 0.3:
+                v[cls] += 1
             moved = abs(c[0] - self.start[tid][0]) + abs(c[1] - self.start[tid][1]) >= self.move
-            if (tid not in self.fired and sum(self.hist[tid]) >= self.k and moved
-                    and min(x2 - x1, y2 - y1) >= self.min_side and not people):
+            ok = (sum(self.hist[tid]) >= self.k and moved and min(x2 - x1, y2 - y1) >= self.min_side
+                  and v["dog"] <= self.dog_share * v["fox"] and not v["person"]
+                  and now - self.last_person >= self.person_gap)
+            if not ok or tid in self.fired:
+                self.since.pop(tid, None)
+                continue
+            self.since.setdefault(tid, now)
+            if now - self.since[tid] >= self.confirm:
                 self.fired.add(tid)
                 out.append((tid, [x1, y1, x2, y2]))
         return out
@@ -117,7 +143,7 @@ def save_event(ev, buf, out_root):
     """Склеивает куски буфера, перекрывающие [начало-pre, конец+post], в один клип + json + jpg."""
     t0, t1 = ev["start"] - ev["pre"], ev["end"] + ev["post"]
     segs = []
-    for p in sorted(buf.glob("*.ts")):
+    for p in sorted(buf.glob("*.ts"))[:-1]:  # последний ещё пишется — ffmpeg его не прочтёт
         ts = datetime.strptime(p.stem, "%Y%m%d_%H%M%S").timestamp()
         if ts + SEG >= t0 and ts <= t1:
             segs.append(p)
@@ -167,7 +193,7 @@ def main():
     ap.add_argument("--model", default=str(ROOT / "runs/fox_v2/weights/best.pt"))
     ap.add_argument("--fire-conf", type=float, default=0.4, help="порог правила выстрела (верхняя камера: 0.4)")
     ap.add_argument("--det-conf", type=float, default=0.3, help="с какой уверенности зверь начинает событие")
-    ap.add_argument("--motion-area", type=int, default=120, help="мин. площадь пятна движения, px на кадре 640×360")
+    ap.add_argument("--motion-area", type=int, default=200, help="мин. площадь пятна движения, px на кадре 640×360")
     ap.add_argument("--pre", type=float, default=10)
     ap.add_argument("--post", type=float, default=10)
     ap.add_argument("--max-event", type=float, default=300, help="длинное событие режется на куски, с")
@@ -201,7 +227,7 @@ def main():
                 for b, tid in zip(r.boxes, r.boxes.id):
                     dets.append((int(tid), r.names[int(b.cls)], round(float(b.conf), 3),
                                  [round(v) for v in b.xyxy[0].tolist()]))
-            fires = rule(dets)
+            fires = rule(dets, now)
             animals = [d for d in dets if d[2] >= args.det_conf]
             trigger = moving or bool(animals)
 
