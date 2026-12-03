@@ -15,6 +15,11 @@
 //   3. Нет запросов от компа дольше WATCHDOG_MS -> клапан закрыт, парковка.
 //   4. Температура <= FROST_LIMIT_C -> стрелять отказываемся.
 //   5. При включении клапан закрыт первым же действием.
+//   6. (этап 3, ещё не сделано) Сектор стрельбы: вправо — соседский участок, там бывают дети.
+//      Граница поворота и потолок наклона — константы здесь, НЕ через /config. См. CLAUDE.md.
+//
+// Обновление по воздуху (OTA): pio run -d firmware -e ota -t upload (пароль — OTA_PASS в secrets.h,
+// на компе — переменная TURRET_OTA_PASS). На время заливки клапан закрыт, сервы отпущены.
 //
 // Сервы: после выстрела турель паркуется, постояв в парковке — сервы «отпускаются»
 // (без сигнала они не гудят и не греются). Последняя позиция хранится в памяти платы,
@@ -29,7 +34,11 @@
 #include <Preferences.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <ArduinoOTA.h>
 #include "secrets.h"
+#ifndef OTA_PASS
+#error "Добавь в firmware/include/secrets.h строку #define OTA_PASS \"...\" (см. secrets.example.h)"
+#endif
 #include "web_ui.h"
 #include "soc/gpio_periph.h"
 #include "soc/io_mux_reg.h"
@@ -56,6 +65,8 @@ const bool TEMP_SENSOR_REQUIRED = false;
 // Парковка — «нейтраль»: ствол прямо и горизонтально.
 // За пределами 0–180° (импульс короче 500 / длиннее 2500 мкс) DS3218 срывается в непрерывное
 // вращение и накручивает провода — проверено 30.11.2026. Поэтому запас 2° с каждой стороны.
+// TODO этап 3: граница соседского участка справа (угол найти на установленной турели) — сюда же,
+// плюс сектор стрельбы с запасом на веер и ветер и потолок наклона (дуга через забор). См. CLAUDE.md.
 const float PAN_MIN = 2, PAN_MAX = 178, PAN_PARK = 120;
 const float TILT_MIN = 23, TILT_MAX = 102, TILT_PARK = 65;
 const int SERVO_US_MIN = 500, SERVO_US_MAX = 2500;  // DS3218: импульс на 0° и 180°
@@ -305,8 +316,7 @@ const char *wifiReasonText(uint8_t r) {
     case WIFI_REASON_AUTH_EXPIRE: return "роутер отклонил вход";
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_HANDSHAKE_TIMEOUT: return "неверный пароль (или WPA3-only)";
-    case WIFI_REASON_ASSOC_FAIL:
-    case WIFI_REASON_ASSOC_EXPIRE: return "роутер не принял подключение";
+    case WIFI_REASON_ASSOC_FAIL: return "роутер не принял подключение";
     case WIFI_REASON_BEACON_TIMEOUT: return "потерян сигнал";
     default: return "другое";
   }
@@ -400,6 +410,27 @@ void handleSerial() {
   }
 }
 
+// ---------- Прошивка по воздуху (OTA) ----------
+// Пока пишется новая прошивка (~30 с), loop() не крутится — поэтому заранее закрываем клапан
+// и отпускаем сервы. Прошивка пишется во второй слот памяти; оборвалась — остаёмся на старой.
+bool otaReady = false;
+
+void setupOta() {
+  ArduinoOTA.setHostname("turret");
+  ArduinoOTA.setPassword(OTA_PASS);   // без пароля любой в домашней сети снял бы все ограничения
+  ArduinoOTA.setMdnsEnabled(false);   // имя turret.local объявляем сами (в loop)
+  ArduinoOTA.onStart([]() {
+    closeValve();
+    if (servosOn) servosDetach();
+    Serial.println("OTA: принимаю новую прошивку — клапан закрыт, сервы отпущены");
+  });
+  ArduinoOTA.onEnd([]() { Serial.println("OTA: готово, перезагружаюсь"); });
+  ArduinoOTA.onError([](ota_error_t e) { Serial.printf("OTA: ошибка %u, остаюсь на старой прошивке\n", (unsigned)e); });
+  ArduinoOTA.begin();
+  otaReady = true;
+  Serial.println("OTA: жду обновлений по Wi-Fi (порт 3232)");
+}
+
 // ---------- Запуск ----------
 void setup() {
   // Правило 5: первым делом — клапан закрыт.
@@ -481,6 +512,7 @@ void loop() {
   if (connected && !wasConnected) {
     MDNS.end();
     MDNS.begin("turret");
+    if (!otaReady) setupOta();
     Serial.printf("Wi-Fi: подключено, адрес http://%s/status (или http://turret.local/status)\n",
                   WiFi.localIP().toString().c_str());
   }
@@ -488,6 +520,7 @@ void loop() {
   wasConnected = connected;
 
   server.handleClient();
+  if (otaReady) ArduinoOTA.handle();
   handleSerial();
   updateServos();
   updateTemperature();
