@@ -232,7 +232,7 @@ def enforce_limit(out_root, max_bytes):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=str(ROOT / "runs/fox_v3/weights/best.pt"))
+    ap.add_argument("--model", default=str(ROOT / "runs/fox_m1/weights/best.pt"))
     ap.add_argument("--fire-conf", type=float, default=0.4, help="порог правила выстрела (верхняя камера: 0.4)")
     ap.add_argument("--det-conf", type=float, default=0.3, help="с какой уверенности зверь начинает событие")
     ap.add_argument("--motion-area", type=int, default=200, help="мин. площадь пятна движения, px на кадре 640×360")
