@@ -162,7 +162,11 @@ function persist(id){
 }
 
 document.getElementById('hideDone').onchange=render;
-document.getElementById('export').onclick=()=>{
+document.getElementById('export').onclick=async()=>{
+  // открыта через портал (portal.py) — ответы сразу уходят на комп; иначе — файлом
+  try{const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({page:location.pathname,state})});
+      if(r.ok){alert('Отправлено на комп ✓');return}}catch(e){}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));
   a.download='review_labels.json';a.click();URL.revokeObjectURL(a.href)};
 render();

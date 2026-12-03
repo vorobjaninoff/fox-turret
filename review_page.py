@@ -52,6 +52,32 @@ def scan_frames(args):
                 {"xyxy": b["xyxy"], "cls": b["cls"], "guess": f"{b['cls']} {b['conf']:.2f}"} for b in boxes]}
 
 
+def clip_start(f):
+    """Время начала клипа: у камер Tapo — в имени (S_09_51_<старт>_<конец>), у регистратора — день из кадра + ЧЧММСС."""
+    stem = Path(f["clip"]).stem
+    try:
+        return int(stem.split("_")[3])
+    except (IndexError, ValueError):
+        return int(datetime.strptime(f["img"][:8] + stem[:6], "%Y%m%d%H%M%S").timestamp())
+
+
+def box_frames(ids):
+    """Только перечисленные рамки (id «кадр#x1_y1_x2_y2»), любых классов — для разбора спорных."""
+    want = {}
+    for i in ids:
+        img, k = i.rsplit("#", 1)
+        want.setdefault(img + ".jpg", set()).add(k)
+    seen = set()
+    for line in open(CAND / "candidates.jsonl"):
+        d = json.loads(line)
+        if d["img"] not in want or d["img"] in seen:
+            continue
+        seen.add(d["img"])
+        boxes = [{"xyxy": b["xyxy"], "cls": b["cls"], "guess": f"{b['cls']} {b['conf']:.2f}"}
+                 for b in d["boxes"] if "_".join(map(str, b["xyxy"])) in want[d["img"]]]
+        yield {"img": d["img"], "clip": d["clip"], "boxes": boxes}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
@@ -65,6 +91,7 @@ def main():
                     "Когда в клипе всё верно, жми «Клип проверен».")
     ap.add_argument("--imgs", help="файл со списком кадров (из mine_tracks.py) — только они")
     ap.add_argument("--ai", help="json {рамка: класс} — оценка Claude, показывается после ответа человека")
+    ap.add_argument("--boxes", help="json-список id рамок — показать только их (спорные)")
     ap.add_argument("--no-defaults", action="store_true", help="все рамки не решены (без подсказки «dog» от модели)")
     ap.add_argument("-o", "--out", default="review.html")
     args = ap.parse_args()
@@ -72,11 +99,12 @@ def main():
     ai = json.loads(Path(args.ai).read_text()) if args.ai else {}
     only = set(Path(args.imgs).read_text().split()) if args.imgs else None
     clips = {}
-    for f in (scan_frames(args) if args.scan else load_frames(args.only)):
+    src = box_frames(json.loads(Path(args.boxes).read_text())) if args.boxes else scan_frames(args) if args.scan else load_frames(args.only)
+    for f in src:
         if not f["boxes"] or (only is not None and f["img"] not in only):
             continue
         clip = Path(f["clip"])
-        start = int(clip.stem.split("_")[3])
+        start = clip_start(f)
         cid = f"{f['img'][:8]}_{clip.stem}"
         if cid not in clips:
             t = datetime.fromtimestamp(start)

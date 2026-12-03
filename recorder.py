@@ -90,25 +90,41 @@ class Motion:
         return sum(self.hist) >= self.k
 
 
+def iou(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    i = ix * iy
+    return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i + 1e-9)
+
+
 class FireRule:
     """Онлайн-версия track_eval.fire_events с защитами из живых ночей (02–03.12):
-      * лиса уверенно в k из n кадров трека, трек сдвинулся на move px, рамка не мельче min_side;
+      * лиса уверенно в k из n кадров трека, рамка не мельче min_side;
+      * сидящая лиса — законная (и лучшая) цель. Движения (move px) требуем только в «вечных местах» (static):
+        там модель годами видит «лису» в кирпиче, туйке, гриле. Список пополняется сам: «лиса», простоявшая
+        на месте learn_s секунд, — не лиса, её рамка становится вечным местом (new_static → сохранить);
       * рамка не выше/шире max_frac кадра — лиса на этом ракурсе максимум ~0.3 кадра; огромная «лиса» —
         человек вплотную к камере или засвет при смене день↔ИК;
       * трек почти чистая лиса: «собака» не больше dog_share от голосов «лиса» — шпица модель то и дело зовёт
         лисой, но в том же треке у него всегда мелькает собака; у настоящей лисы собаки 0;
       * условие держится confirm секунд — за это время успевает опознаться человек, который сначала размыт;
       * человека не было в кадре person_gap секунд и в самом треке он не мелькал никогда.
+    Запреты (собака в треке, человек, огромная рамка) сбрасывают подтверждение сразу. Мягкие условия
+    (уверенность, размер) — только если не выполняются дольше grace: иначе один пропущенный кадр обнуляет
+    подтверждение, и лиса в мерцающем треке не набирает секунду (fox_v3 на 01.12, 05:42).
+    «Сдвинулся» — по максимальному смещению: лиса, ушедшая и вернувшаяся, всё равно двигалась.
     Не чаще раза на трек."""
 
-    def __init__(self, t, k=3, n=5, move=10, min_side=30, max_frac=0.45, dog_share=0.3, confirm=1.0,
-                 person_gap=5.0):
+    def __init__(self, t, k=3, n=5, move=10, min_side=30, max_frac=0.45, dog_share=0.5, confirm=1.0,
+                 person_gap=5.0, grace=0.5, static=(), learn_s=300):
         self.t, self.k, self.move, self.min_side, self.max_frac = t, k, move, min_side, max_frac
-        self.dog_share, self.confirm, self.person_gap = dog_share, confirm, person_gap
+        self.dog_share, self.confirm, self.person_gap, self.grace = dog_share, confirm, person_gap, grace
         self.hist = defaultdict(lambda: deque(maxlen=n))
         self.votes = defaultdict(lambda: {"fox": 0, "dog": 0, "person": 0})
-        self.start, self.since, self.fired = {}, {}, set()
+        self.start, self.since, self.last_ok, self.moved, self.fired = {}, {}, {}, set(), set()
         self.last_person = -1e9
+        self.static, self.learn_s, self.new_static = list(static), learn_s, []
+        self.first = {}
 
     def __call__(self, dets, now):
         if any(c == "person" and cf >= 0.3 for _, c, cf, _ in dets):
@@ -117,6 +133,7 @@ class FireRule:
         for tid, cls, conf, (x1, y1, x2, y2) in dets:
             c = ((x1 + x2) / 2, (y1 + y2) / 2)
             self.start.setdefault(tid, c)
+            self.first.setdefault(tid, now)
             big = y2 - y1 > self.max_frac * H or x2 - x1 > self.max_frac * W
             fox = cls == "fox" and conf >= self.t and not big
             self.hist[tid].append(fox)
@@ -125,18 +142,43 @@ class FireRule:
                 v["fox"] += 1
             elif cls in ("dog", "person") and conf >= 0.3:
                 v[cls] += 1
-            moved = abs(c[0] - self.start[tid][0]) + abs(c[1] - self.start[tid][1]) >= self.move
-            ok = (sum(self.hist[tid]) >= self.k and moved and min(x2 - x1, y2 - y1) >= self.min_side
-                  and v["dog"] <= self.dog_share * v["fox"] and not v["person"]
-                  and now - self.last_person >= self.person_gap)
-            if not ok or tid in self.fired:
+            if abs(c[0] - self.start[tid][0]) + abs(c[1] - self.start[tid][1]) >= self.move:
+                self.moved.add(tid)
+            safe = (not big and v["dog"] <= self.dog_share * v["fox"] and not v["person"]
+                    and now - self.last_person >= self.person_gap)
+            box = [x1, y1, x2, y2]
+            if (tid not in self.moved and now - self.first[tid] >= self.learn_s and v["fox"] >= self.learn_s
+                    and not any(iou(box, z) > 0.5 for z in self.static)):
+                # «лиса» 5 минут на месте (и хоть кадр в секунду «лиса») — это кирпич
+                self.static.append(box)
+                self.new_static.append(box)
+            at_static = any(iou(box, z) > 0.5 for z in self.static)
+            ok = (sum(self.hist[tid]) >= self.k and (tid in self.moved or not at_static)
+                  and min(x2 - x1, y2 - y1) >= self.min_side)
+            if not safe or tid in self.fired:
                 self.since.pop(tid, None)
                 continue
-            self.since.setdefault(tid, now)
-            if now - self.since[tid] >= self.confirm:
+            if ok:
+                self.since.setdefault(tid, now)
+                self.last_ok[tid] = now
+            elif tid in self.since and now - self.last_ok[tid] > self.grace:
+                del self.since[tid]
+            if ok and now - self.since[tid] >= self.confirm:
                 self.fired.add(tid)
                 out.append((tid, [x1, y1, x2, y2]))
         return out
+
+
+def load_static(out_root):
+    """Вечные места (рамки, где модель видит «лису» в неподвижных вещах) — footage/live/static.json."""
+    try:
+        return json.loads((out_root / "static.json").read_text())
+    except (OSError, ValueError):
+        return []
+
+
+def save_static(out_root, zones):
+    (out_root / "static.json").write_text(json.dumps([[round(v) for v in z] for z in zones]))
 
 
 def save_event(ev, buf, out_root):
@@ -190,7 +232,7 @@ def enforce_limit(out_root, max_bytes):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=str(ROOT / "runs/fox_v2/weights/best.pt"))
+    ap.add_argument("--model", default=str(ROOT / "runs/fox_v3/weights/best.pt"))
     ap.add_argument("--fire-conf", type=float, default=0.4, help="порог правила выстрела (верхняя камера: 0.4)")
     ap.add_argument("--det-conf", type=float, default=0.3, help="с какой уверенности зверь начинает событие")
     ap.add_argument("--motion-area", type=int, default=200, help="мин. площадь пятна движения, px на кадре 640×360")
@@ -213,7 +255,7 @@ def main():
 
     while True:
         cam.start()
-        motion, rule = Motion(args.motion_area), FireRule(args.fire_conf)
+        motion, rule = Motion(args.motion_area), FireRule(args.fire_conf, static=load_static(out_root))
         model.predictor = None  # трекер с нуля после переподключения
         ev, last_clean, frames = None, time.time(), 0
         while (frame := cam.read()) is not None:
@@ -228,6 +270,10 @@ def main():
                     dets.append((int(tid), r.names[int(b.cls)], round(float(b.conf), 3),
                                  [round(v) for v in b.xyxy[0].tolist()]))
             fires = rule(dets, now)
+            if rule.new_static:
+                log(f"вечное место: {rule.new_static} — «лиса» стоит 5 минут, запоминаю")
+                save_static(out_root, rule.static)
+                rule.new_static = []
             animals = [d for d in dets if d[2] >= args.det_conf]
             trigger = moving or bool(animals)
 

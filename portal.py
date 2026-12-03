@@ -5,17 +5,20 @@
 Как служба (рядом с регистратором):
     systemd-run --user --unit=fox-portal -p Restart=always --working-directory=$PWD $PWD/.venv/bin/python portal.py
 
-Только чтение: ничего не удаляет и не меняет. Пароля нет — виден всем в домашней сети, наружу не торчит.
+Записи только показывает, ничего не удаляет. Ещё отдаёт страницы разметки (out/review_*.html → /review/<имя>)
+и принимает с них ответы (→ dataset/review_db/phone/). Пароля нет — виден всем в домашней сети, наружу не торчит.
 """
 
 import argparse
 import json
 import re
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).parent
+REVIEW = re.compile(r"^review_[a-z0-9_]+$")
 DAY = re.compile(r"^\d{8}$")
 FILE = re.compile(r"^\d{6}_[a-z-]+\.(mp4|jpg)$")
 TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg"}
@@ -60,6 +63,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/":
                 self.send(200, (ROOT / "portal.html").read_bytes(), "text/html; charset=utf-8")
+            elif parts[0] == "review" and len(parts) == 2 and REVIEW.match(parts[1]) and (ROOT / "out" / f"{parts[1]}.html").exists():
+                self.send(200, (ROOT / "out" / f"{parts[1]}.html").read_bytes(), "text/html; charset=utf-8")
             elif u.path == "/api/days":
                 self.send(200, json.dumps(days(self.out)).encode(), "application/json")
             elif parts[:2] == ["api", "events"] and len(parts) == 3 and DAY.match(parts[2]):
@@ -71,6 +76,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(404, b"not found", "text/plain")
         except (BrokenPipeError, ConnectionResetError):
             pass  # телефон перемотал видео или закрыл страницу
+
+    def do_POST(self):
+        """Ответы со страницы разметки: сохраняем как есть, разбирает их потом Claude / make_dataset."""
+        n = int(self.headers.get("Content-Length", 0))
+        if self.path != "/api/review" or not 0 < n < 5_000_000:
+            return self.send(400, b"bad request", "text/plain")
+        try:
+            data = json.loads(self.rfile.read(n))
+            dst = ROOT / "dataset/review_db/phone"
+            dst.mkdir(parents=True, exist_ok=True)
+            (dst / time.strftime("%Y%m%d_%H%M%S.json")).write_text(json.dumps(data, ensure_ascii=False))
+            self.send(200, b"ok", "text/plain")
+        except ValueError:
+            self.send(400, b"bad json", "text/plain")
 
     def file(self, p, download=None):
         """Отдаёт файл с поддержкой Range — без неё видео в Safari на iPhone не играет и не перематывается.
