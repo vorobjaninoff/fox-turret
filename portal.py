@@ -18,10 +18,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).parent
+SHARE = re.compile(r"^[a-z0-9_.-]+\.zip$")
 REVIEW = re.compile(r"^review_[a-z0-9_]+$")
 DAY = re.compile(r"^\d{8}$")
 FILE = re.compile(r"^\d{6}_[a-z-]+\.(mp4|jpg)$")
-TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg"}
+TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".zip": "application/zip"}
 
 
 def days(out):
@@ -65,6 +66,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, (ROOT / "portal.html").read_bytes(), "text/html; charset=utf-8")
             elif parts[0] == "review" and len(parts) == 2 and REVIEW.match(parts[1]) and (ROOT / "out" / f"{parts[1]}.html").exists():
                 self.send(200, (ROOT / "out" / f"{parts[1]}.html").read_bytes(), "text/html; charset=utf-8")
+            elif parts[0] == "share" and len(parts) == 2 and SHARE.match(parts[1]):
+                self.file(ROOT / "out/share" / parts[1], parts[1])  # архивы для других компов (out/share/*.zip)
             elif u.path == "/api/days":
                 self.send(200, json.dumps(days(self.out)).encode(), "application/json")
             elif parts[:2] == ["api", "events"] and len(parts) == 3 and DAY.match(parts[2]):

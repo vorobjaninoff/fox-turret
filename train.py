@@ -21,12 +21,13 @@ if __name__ == "__main__":
     ap.add_argument("--imgsz", type=int, default=1280, help="мелкая лиса у дальней стены теряется на маленьком кадре")
     ap.add_argument("--batch", type=int, default=12)
     ap.add_argument("--name", default="fox_v0")
+    ap.add_argument("--patience", type=int, default=20, help="стоп, если столько эпох без улучшения (fox_m2 стал на 52-й и вышел хуже m1)")
     args = ap.parse_args()
 
     root = Path(__file__).parent
     YOLO(args.model).train(
         data=str(root / "dataset/yolo/data.yaml"), epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
         device=pick_device(), project=str(root / "runs"), name=args.name, exist_ok=True,
-        patience=20, plots=True,
+        patience=args.patience, plots=True,
         hsv_s=0.3,  # ночью часть кадров ч/б (ИК) — не надеемся на цвет шерсти
     )

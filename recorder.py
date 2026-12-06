@@ -108,7 +108,12 @@ class FireRule:
       * трек почти чистая лиса: «собака» не больше dog_share от голосов «лиса» — шпица модель то и дело зовёт
         лисой, но в том же треке у него всегда мелькает собака; у настоящей лисы собаки 0;
       * условие держится confirm секунд — за это время успевает опознаться человек, который сначала размыт;
-      * человека не было в кадре person_gap секунд и в самом треке он не мелькал никогда.
+      * человека не было в кадре person_gap секунд и в самом треке он не мелькал никогда;
+      * память о собаке: модель порой даёт на одном шпице две рамки, «собака» и «лиса», и трекер ведёт их
+        отдельными треками — все собачьи голоса уходят в соседний трек (05.12 18:21: шпиц сел у гриля,
+        «лиса» 0.4–0.6, выстрел). Поэтому рамка «собаки» в этом же кадре поверх трека — голос «собака»
+        этому треку, а трек, родившийся там, где последние dog_mem секунд была собака, — наследник собаки
+        и не стреляет никогда. Настоящую лису рядом со шпицем всё равно не обливаем.
     Запреты (собака в треке, человек, огромная рамка) сбрасывают подтверждение сразу. Мягкие условия
     (уверенность, размер) — только если не выполняются дольше grace: иначе один пропущенный кадр обнуляет
     подтверждение, и лиса в мерцающем треке не набирает секунду (fox_v3 на 01.12, 05:42).
@@ -116,7 +121,7 @@ class FireRule:
     Не чаще раза на трек."""
 
     def __init__(self, t, k=3, n=5, move=10, min_side=30, max_frac=0.45, dog_share=0.5, confirm=1.0,
-                 person_gap=5.0, grace=0.5, static=(), learn_s=300):
+                 person_gap=5.0, grace=0.5, static=(), learn_s=300, dog_mem=10.0):
         self.t, self.k, self.move, self.min_side, self.max_frac = t, k, move, min_side, max_frac
         self.dog_share, self.confirm, self.person_gap, self.grace = dog_share, confirm, person_gap, grace
         self.hist = defaultdict(lambda: deque(maxlen=n))
@@ -125,13 +130,21 @@ class FireRule:
         self.last_person = -1e9
         self.static, self.learn_s, self.new_static = list(static), learn_s, []
         self.first = {}
+        self.dog_mem, self.dogs, self.heirs = dog_mem, deque(), set()  # dogs: (время, рамка) собак
 
     def __call__(self, dets, now):
         if any(c == "person" and cf >= 0.3 for _, c, cf, _ in dets):
             self.last_person = now
+        while self.dogs and now - self.dogs[0][0] > self.dog_mem:
+            self.dogs.popleft()
+        dets = [(tid, "dog" if c == "cat" else c, cf, b) for tid, c, cf, b in dets]  # кошка не цель — как собака
+        dog_now = [b for _, c, cf, b in dets if c == "dog" and cf >= 0.3]
         out = []
         for tid, cls, conf, (x1, y1, x2, y2) in dets:
             c = ((x1 + x2) / 2, (y1 + y2) / 2)
+            box = [x1, y1, x2, y2]
+            if tid not in self.first and any(iou(box, b) > 0.3 for _, b in self.dogs):
+                self.heirs.add(tid)
             self.start.setdefault(tid, c)
             self.first.setdefault(tid, now)
             big = y2 - y1 > self.max_frac * H or x2 - x1 > self.max_frac * W
@@ -142,11 +155,12 @@ class FireRule:
                 v["fox"] += 1
             elif cls in ("dog", "person") and conf >= 0.3:
                 v[cls] += 1
+            if cls != "dog" and any(iou(box, b) > 0.5 for b in dog_now):
+                v["dog"] += 1  # вторая рамка на том же звере — собака
             if abs(c[0] - self.start[tid][0]) + abs(c[1] - self.start[tid][1]) >= self.move:
                 self.moved.add(tid)
-            safe = (not big and v["dog"] <= self.dog_share * v["fox"] and not v["person"]
+            safe = (not big and tid not in self.heirs and v["dog"] <= self.dog_share * v["fox"] and not v["person"]
                     and now - self.last_person >= self.person_gap)
-            box = [x1, y1, x2, y2]
             if (tid not in self.moved and now - self.first[tid] >= self.learn_s and v["fox"] >= self.learn_s
                     and not any(iou(box, z) > 0.5 for z in self.static)):
                 # «лиса» 5 минут на месте (и хоть кадр в секунду «лиса») — это кирпич
@@ -166,6 +180,7 @@ class FireRule:
             if ok and now - self.since[tid] >= self.confirm:
                 self.fired.add(tid)
                 out.append((tid, [x1, y1, x2, y2]))
+        self.dogs.extend((now, b) for b in dog_now)
         return out
 
 

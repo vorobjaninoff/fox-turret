@@ -19,7 +19,7 @@ from pathlib import Path
 from label import CAND, LABELS, load_frames
 
 ROOT = Path(__file__).parent / "dataset"
-CLASSES = ["fox", "dog", "person"]  # кошка пока не встречалась; мусор = просто фон
+CLASSES = ["fox", "dog", "person", "cat"]  # кошка — не цель (ловит мышей), но чёрную на стене модель звала лисой; мусор = просто фон
 # Человек — чтобы модель не путала ноги с лисой, а турель не стреляла, когда в саду люди
 
 
