@@ -105,7 +105,7 @@ li button{min-height:34px;padding:0 10px;font-size:13px}
   </div>
 
   <div class="card">
-    <div class="row" style="justify-content:space-between"><b>Точки</b><span class="lbl" id="ptCount">0</span></div>
+    <div class="row" style="justify-content:space-between"><b>Точки</b><span><button id="ptsToggle">👁 на кадре</button> <span class="lbl" id="ptCount">0</span></span></div>
     <p class="help">Тап по точке — турель наведётся туда (проверить). Цель — 8–10 точек: близко, далеко, по краям.</p>
     <ol id="pts"></ol>
   </div>
@@ -180,14 +180,23 @@ $('view').addEventListener('click', e => {
   drawMarks();
 });
 
+let showPts = false;  // точки калибровки на кадре мешают целиться — по умолчанию скрыты
+try { showPts = localStorage.getItem('showPts') === '1'; } catch (e) {}
 function drawMarks(){
-  let h = calib.points.map((p,i) => `<div class="pt" style="left:${p.x*100}%;top:${p.y*100}%">${i+1}</div>`).join('');
+  $('ptsToggle').classList.toggle('sel', showPts);
+  let h = !showPts ? '' : calib.points.map((p,i) => `<div class="pt" style="left:${p.x*100}%;top:${p.y*100}%">${i+1}</div>`).join('');
   if (mark) h += `<div class="mark" style="left:${mark.x*100}%;top:${mark.y*100}%"></div>`;
   $('marks').innerHTML = h;
   $('saveBtn').disabled = !mark || !st;
   $('shootBtn').disabled = !mark || shooting;
   $('saveBtn').textContent = mark ? 'Сохранить точку' : 'Тапни на кадре…';
 }
+
+$('ptsToggle').addEventListener('click', () => {
+  showPts = !showPts;
+  try { localStorage.setItem('showPts', showPts ? '1' : '0'); } catch (e) {}
+  drawMarks();
+});
 
 // ---- управление ----
 function aim(pan, tilt){
