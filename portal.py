@@ -7,6 +7,7 @@
 
 Записи только показывает, ничего не удаляет. Ещё отдаёт страницы разметки (out/review_*.html → /review/<имя>)
 и принимает с них ответы (→ dataset/review_db/phone/). Пароля нет — виден всем в домашней сети, наружу не торчит.
+/nofire — нарисовать пальцем зону «не стрелять» (nofire.json, читает регистратор) поверх живого кадра.
 """
 
 import argparse
@@ -17,11 +18,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import nofire
+
 ROOT = Path(__file__).parent
 SHARE = re.compile(r"^[a-z0-9_.-]+\.zip$")
 REVIEW = re.compile(r"^review_[a-z0-9_]+$")
 DAY = re.compile(r"^\d{8}$")
 FILE = re.compile(r"^\d{6}_[a-z-]+\.(mp4|jpg)$")
+LIVE_JPG = Path("/dev/shm/fox_live.jpg")  # последний кадр регистратора
 TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".zip": "application/zip"}
 
 
@@ -43,6 +47,32 @@ def events(out, day):
                     "mb": round(mp4.stat().st_size / 1e6, 1) if mp4.exists() else 0,
                     "jpg": js.with_suffix(".jpg").exists()})
     return res
+
+
+def past_fires(out, n_days=30):
+    """Где правило «стреляло» (пока только в логе) и где его остановила зона — точки ног и центра в долях кадра."""
+    res = []
+    for day in days(out)[:n_days]:
+        for js in sorted((out / day).glob("*fire*.json")) + sorted((out / day).glob("*fox*.json")):
+            try:
+                m = json.loads(js.read_text())
+            except (OSError, ValueError):
+                continue
+            for kind in ("fires", "zoned"):
+                for _, _, (x1, y1, x2, y2) in m.get(kind, []):
+                    res.append({"day": day, "time": f"{js.stem[:2]}:{js.stem[2:4]}", "kind": kind,
+                                "feet": [round((x1 + x2) / 2560, 4), round(y2 / 720, 4)],
+                                "center": [round((x1 + x2) / 2560, 4), round((y1 + y2) / 1440, 4)]})
+    uniq = {(r["day"], r["time"], r["kind"], tuple(r["feet"])): r for r in res}  # fire и fox — один файл дважды
+    return list(uniq.values())
+
+
+def day_frame(out):
+    """Свежий дневной кадр без рамок (картинка клипа «только движение» около полудня) — на нём стены видны лучше, чем в ИК."""
+    for day in days(out)[:7]:
+        for js in sorted((out / day).glob("1[1-4]????_motion.jpg"), reverse=True):
+            return f"/media/{day}/{js.name}"
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -68,6 +98,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, (ROOT / "out" / f"{parts[1]}.html").read_bytes(), "text/html; charset=utf-8")
             elif parts[0] == "share" and len(parts) == 2 and SHARE.match(parts[1]):
                 self.file(ROOT / "out/share" / parts[1], parts[1])  # архивы для других компов (out/share/*.zip)
+            elif u.path == "/nofire":
+                self.send(200, (ROOT / "nofire.html").read_bytes(), "text/html; charset=utf-8")
+            elif u.path == "/api/nofire":
+                data = {"zones": nofire.load(), "fires": past_fires(self.out), "day_jpg": day_frame(self.out)}
+                self.send(200, json.dumps(data).encode(), "application/json")
+            elif u.path == "/live.jpg":
+                if not LIVE_JPG.exists():
+                    return self.send(503, b"no frame (recorder?)", "text/plain")
+                self.send(200, LIVE_JPG.read_bytes(), "image/jpeg")
             elif u.path == "/api/days":
                 self.send(200, json.dumps(days(self.out)).encode(), "application/json")
             elif parts[:2] == ["api", "events"] and len(parts) == 3 and DAY.match(parts[2]):
@@ -81,12 +120,23 @@ class Handler(BaseHTTPRequestHandler):
             pass  # телефон перемотал видео или закрыл страницу
 
     def do_POST(self):
-        """Ответы со страницы разметки: сохраняем как есть, разбирает их потом Claude / make_dataset."""
+        """Ответы со страницы разметки (сохраняем как есть, разбирает их потом Claude / make_dataset)
+        и зона «не стрелять» со страницы /nofire."""
         n = int(self.headers.get("Content-Length", 0))
-        if self.path != "/api/review" or not 0 < n < 5_000_000:
+        if self.path not in ("/api/review", "/api/nofire") or not 0 < n < 5_000_000:
             return self.send(400, b"bad request", "text/plain")
         try:
             data = json.loads(self.rfile.read(n))
+            if self.path == "/api/nofire":
+                if not nofire.valid(data):
+                    return self.send(400, b"bad zones", "text/plain")
+                out = {"zones": [[[round(x, 4), round(y, 4)] for x, y in z] for z in data["zones"]],
+                       "updated": time.strftime("%Y-%m-%d %H:%M:%S")}
+                tmp = nofire.PATH.with_suffix(".tmp")
+                tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1))
+                tmp.replace(nofire.PATH)  # атомарно: регистратор не прочтёт половину
+                print(f"зона «не стрелять»: {len(out['zones'])} многоугольников", flush=True)
+                return self.send(200, b"ok", "text/plain")
             dst = ROOT / "dataset/review_db/phone"
             dst.mkdir(parents=True, exist_ok=True)
             (dst / time.strftime("%Y%m%d_%H%M%S.json")).write_text(json.dumps(data, ensure_ascii=False))

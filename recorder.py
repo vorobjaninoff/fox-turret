@@ -35,16 +35,28 @@ from ultralytics import YOLO
 
 from camera import load_camera_url, masked
 from detect import pick_device
+from nofire import NoFire
 
 ROOT = Path(__file__).parent
 W, H, FPS = 1280, 720, 10
+CAM_FPS = 15  # столько отдаёт камера (stream1); прореживаем до FPS сами — фильтр ffmpeg fps копил кадры (+0.25 с)
 STALL_S = 10  # столько секунд без кадров — поток считаем зависшим
 SEG = 5  # секунд в куске буфера
+LIVE_JPG = Path("/dev/shm/fox_live.jpg")  # последний кадр для calibrate.py (второе подключение к камере не нужно)
 PRIORITY = {"motion": 0, "person": 1, "dog": 1, "fox": 2, "fire": 3}  # что удалять первым при нехватке места
 
 
 def log(*a):
     print(datetime.now().strftime("%H:%M:%S"), *a, flush=True)
+
+
+def share_live(frame):
+    """Последний кадр — в память (/dev/shm): из него calibrate.py показывает видео на телефоне.
+    Камера не любит второе подключение к stream1. Пишем во временный файл и переименовываем, чтобы не отдать половину."""
+    ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if ok:
+        LIVE_JPG.with_suffix(".tmp").write_bytes(jpg.tobytes())
+        os.replace(LIVE_JPG.with_suffix(".tmp"), LIVE_JPG)
 
 
 class Camera:
@@ -61,10 +73,34 @@ class Camera:
                "-fflags", "nobuffer", "-flags", "low_delay", "-i", self.url,
                "-map", "0:v", "-c", "copy", "-f", "segment", "-segment_time", str(SEG), "-reset_timestamps", "1",
                "-strftime", "1", str(self.buf / "%Y%m%d_%H%M%S.ts"),
-               "-map", "0:v", "-vf", f"fps={FPS},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
+               "-map", "0:v", "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
         self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
         self.last = time.time()
+        self.frame, self.seq, self.got, self.dropped = None, 0, 0, 0
+        self.cv = threading.Condition()
+        threading.Thread(target=self._reader, args=(self.p,), daemon=True).start()
         threading.Thread(target=self._watchdog, args=(self.p,), daemon=True).start()
+
+    def _reader(self, p):
+        """Выбирает кадры из ffmpeg без остановки и держит только последний. Сеть отдаёт кадры пачками (Wi-Fi):
+        если разбирать очередь по одному, нейросеть смотрит на старьё (+0.2 с к задержке, замер 13.12.2026)."""
+        n = 0
+        while True:
+            buf = p.stdout.read(W * H * 3)
+            n += 1
+            if len(buf) == W * H * 3 and n * FPS // CAM_FPS == (n - 1) * FPS // CAM_FPS:
+                continue  # прореживание 15 → 10 к/с: правила считают в кадрах (движение 8 из 10, голоса 3 из 5)
+            with self.cv:
+                if len(buf) < W * H * 3:
+                    self.frame = None
+                    self.seq = -1  # поток кончился
+                else:
+                    self.frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+                    self.seq += 1
+                    self.last = time.time()
+                self.cv.notify()
+            if self.seq < 0:
+                return
 
     def _watchdog(self, p):
         """Вторая страховка: кадров нет STALL_S секунд — убить ffmpeg, read() вернёт None → переподключение."""
@@ -76,11 +112,14 @@ class Camera:
             time.sleep(1)
 
     def read(self):
-        buf = self.p.stdout.read(W * H * 3)
-        if len(buf) < W * H * 3:
-            return None
-        self.last = time.time()
-        return np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+        """Самый свежий кадр (ждёт новый, если свежего ещё нет). Пропущенные считаются в dropped. None — поток кончился."""
+        with self.cv:
+            self.cv.wait_for(lambda: self.seq != self.got)
+            if self.seq < 0:
+                return None
+            self.dropped += self.seq - self.got - 1
+            self.got = self.seq
+            return self.frame
 
     def stop(self):
         self.p.kill()
@@ -138,7 +177,7 @@ class FireRule:
     Не чаще раза на трек."""
 
     def __init__(self, t, k=3, n=5, move=10, min_side=30, max_frac=0.45, dog_share=0.5, confirm=1.0,
-                 person_gap=5.0, grace=0.5, static=(), learn_s=300, dog_mem=10.0):
+                 person_gap=5.0, grace=0.5, static=(), learn_s=300, dog_mem=10.0, nofire=None):
         self.t, self.k, self.move, self.min_side, self.max_frac = t, k, move, min_side, max_frac
         self.dog_share, self.confirm, self.person_gap, self.grace = dog_share, confirm, person_gap, grace
         self.hist = defaultdict(lambda: deque(maxlen=n))
@@ -148,8 +187,11 @@ class FireRule:
         self.static, self.learn_s, self.new_static = list(static), learn_s, []
         self.first = {}
         self.dog_mem, self.dogs, self.heirs = dog_mem, deque(), set()  # dogs: (время, рамка) собак
+        self.nofire, self.zoned, self.new_zoned = nofire, set(), []  # зона «не стрелять» (nofire.py)
 
     def __call__(self, dets, now):
+        if self.nofire is not None:
+            self.nofire.reload()
         if any(c == "person" and cf >= 0.3 for _, c, cf, _ in dets):
             self.last_person = now
         while self.dogs and now - self.dogs[0][0] > self.dog_mem:
@@ -195,6 +237,12 @@ class FireRule:
             elif tid in self.since and now - self.last_ok[tid] > self.grace:
                 del self.since[tid]
             if ok and now - self.since[tid] >= self.confirm:
+                if self.nofire is not None and self.nofire.blocks(box):
+                    # лиса подтверждена, но на стене/за забором — не стреляем; спрыгнет к нам — выстрел
+                    if tid not in self.zoned:
+                        self.zoned.add(tid)
+                        self.new_zoned.append((tid, box))
+                    continue
                 self.fired.add(tid)
                 out.append((tid, [x1, y1, x2, y2]))
         self.dogs.extend((now, b) for b in dog_now)
@@ -236,7 +284,7 @@ def save_event(ev, buf, out_root):
     lst.unlink()
     if ev["best"] is not None:
         cv2.imwrite(str(dst / (name + ".jpg")), ev["best"], [cv2.IMWRITE_JPEG_QUALITY, 85])
-    meta = {k: ev[k] for k in ("start", "end", "tags", "fires", "max_conf", "dets")}
+    meta = {k: ev[k] for k in ("start", "end", "tags", "fires", "zoned", "max_conf", "dets")}
     meta["tags"] = tags
     meta["clip_start"] = datetime.strptime(segs[0].stem, "%Y%m%d_%H%M%S").timestamp()
     (dst / (name + ".json")).write_text(json.dumps(meta))
@@ -287,12 +335,14 @@ def main():
 
     while True:
         cam.start()
-        motion, rule = Motion(args.motion_area), FireRule(args.fire_conf, static=load_static(out_root))
+        motion, rule = Motion(args.motion_area), FireRule(args.fire_conf, static=load_static(out_root),
+                                                             nofire=NoFire(W, H))
         model.predictor = None  # трекер с нуля после переподключения
         ev, last_clean, frames = None, time.time(), 0
         while (frame := cam.read()) is not None:
             now = time.time()
             frames += 1
+            share_live(frame)
             moving = motion(frame)
             r = model.track(frame, persist=True, tracker="bytetrack.yaml", conf=0.1, imgsz=W,
                             device=device, verbose=False)[0]
@@ -306,11 +356,12 @@ def main():
                 log(f"вечное место: {rule.new_static} — «лиса» стоит 5 минут, запоминаю")
                 save_static(out_root, rule.static)
                 rule.new_static = []
+            zoned, rule.new_zoned = rule.new_zoned, []
             animals = [d for d in dets if d[2] >= args.det_conf]
             trigger = moving or bool(animals)
 
             if trigger and ev is None:
-                ev = {"start": now, "end": now, "pre": args.pre, "post": args.post, "tags": set(), "fires": [],
+                ev = {"start": now, "end": now, "pre": args.pre, "post": args.post, "tags": set(), "fires": [], "zoned": [],
                       "max_conf": {}, "dets": [], "best": None, "best_score": -1}
             if ev is not None:
                 if trigger:
@@ -328,6 +379,9 @@ def main():
                     ev["fires"].append([round(now - ev["start"], 1), tid, xyxy])
                     log(f"🦊💦 ВЫСТРЕЛ (только лог): трек {tid}, рамка {xyxy}")
                     score += 10
+                for tid, xyxy in zoned:
+                    ev["zoned"].append([round(now - ev["start"], 1), tid, xyxy])
+                    log(f"🚫 лиса в зоне «не стрелять»: трек {tid}, рамка {xyxy}")
                 if score > ev["best_score"]:
                     ev["best_score"], ev["best"] = score, r.plot() if animals else frame.copy()
                 quiet = now - ev["end"] > args.post
@@ -345,7 +399,7 @@ def main():
                     if datetime.strptime(p.stem, "%Y%m%d_%H%M%S").timestamp() + SEG < keep_from:
                         p.unlink(missing_ok=True)
             if frames % (FPS * 600) == 0:
-                log(f"работаю: {frames} кадров, буфер {len(list(buf.glob('*.ts')))} кусков")
+                log(f"работаю: {frames} кадров (пропущено {cam.dropped}), буфер {len(list(buf.glob('*.ts')))} кусков")
         log("поток оборвался — переподключаюсь через 5 с")
         cam.stop()
         if ev is not None:

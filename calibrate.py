@@ -1,8 +1,10 @@
 """Калибровка и ручная стрельба с телефона: кадр с камеры прицеливания + управление турелью + запись точек
 + режим «тапни на кадре → 🎯 Огонь сюда» (углы по калибровке, aim.py).
 
-Запуск (на десктопе, на время калибровки):
+Запуск (на десктопе, служба fox-calibrate):
     .venv/bin/python calibrate.py          # потом на телефоне: http://<адрес компа>:8081
+Кадр берётся у регистратора (/dev/shm/fox_live.jpg) — камера не любит второе подключение к stream1.
+Без регистратора (например, с Мака): --rtsp — своё подключение к камере.
 
 Как калибровать: открыть клапан (тест-тоггл), пальцем навести струю на место на газоне, тапнуть на кадре,
 куда падает вода, «Сохранить точку». 8–10 точек по всему двору. Там же — граница к соседям и потолок наклона
@@ -30,6 +32,7 @@ from camera import load_camera_url, masked
 ROOT = Path(__file__).parent
 CALIB = ROOT / "calibration.json"
 PAGE = ROOT / "calibrate.html"
+LIVE_JPG = Path("/dev/shm/fox_live.jpg")  # последний кадр регистратора (recorder.py, share_live)
 W, H, FPS = 1280, 720, 4
 TURRET_CMDS = {"status", "aim", "park", "valve", "fire"}
 
@@ -44,6 +47,17 @@ def env(key, default):
             if k.strip() == key and v.strip():
                 return v.strip().strip('"').strip("'")
     return default
+
+
+class SharedFrame:
+    """Кадр от регистратора: он кладёт каждый кадр в LIVE_JPG. Возраст кадра — по времени записи файла."""
+
+    def get(self):
+        try:
+            at = LIVE_JPG.stat().st_mtime
+            return LIVE_JPG.read_bytes(), at
+        except OSError:  # регистратор не запущен
+            return None, 0.0
 
 
 class Frames(threading.Thread):
@@ -80,6 +94,9 @@ class Frames(threading.Thread):
             p.wait()
             print("Камера: поток оборвался, переподключаюсь через 3 с")
             time.sleep(3)
+
+    def get(self):
+        return self.jpg, self.at
 
     def _watchdog(self, p):
         while p.poll() is None:  # 10 с без кадров — ffmpeg завис: убить, run() переподключится
@@ -143,7 +160,7 @@ def shoot(base, aimer, x, y, ms):
 
 
 class Handler(BaseHTTPRequestHandler):
-    frames: Frames = None
+    frames = None  # SharedFrame или Frames
     turret_url = ""
     lock = threading.Lock()
     shoot_lock = threading.Lock()
@@ -165,16 +182,16 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/":
             return self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         if u.path == "/frame.jpg":
-            f = self.frames
-            if not f.jpg:
+            jpg, at = self.frames.get()
+            if not jpg:
                 return self.send(503, b'{"error":"no_frame_yet"}')
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
-            self.send_header("Content-Length", str(len(f.jpg)))
+            self.send_header("Content-Length", str(len(jpg)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Frame-Age", f"{time.time() - f.at:.1f}")
+            self.send_header("X-Frame-Age", f"{time.time() - at:.1f}")
             self.end_headers()
-            return self.wfile.write(f.jpg)
+            return self.wfile.write(jpg)
         if u.path == "/api/calib":
             with self.lock:
                 return self.send(200, json.dumps(load_calib()).encode())
@@ -221,13 +238,18 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8081)
+    ap.add_argument("--rtsp", action="store_true", help="своё подключение к камере вместо кадра регистратора")
     a = ap.parse_args()
-    url = load_camera_url().replace("/stream2", "/stream1")
-    Handler.frames = Frames(url)
-    Handler.frames.start()
+    if a.rtsp:
+        url = load_camera_url().replace("/stream2", "/stream1")
+        Handler.frames = Frames(url)
+        Handler.frames.start()
+        print(f"Камера: {masked(url)}")
+    else:
+        Handler.frames = SharedFrame()
+        print(f"Кадр: {LIVE_JPG} (от регистратора)")
     Handler.turret_url = env("TURRET_URL", "http://turret.local").rstrip("/")
     Handler.aimer = Aimer()
-    print(f"Камера: {masked(url)}")
     print(f"Турель: {Handler.turret_url}  (если не отвечает — TURRET_URL=http://<IP турели> в .env)")
     print(f"Открывай на телефоне: http://<адрес этого компа>:{a.port}")
     ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever()

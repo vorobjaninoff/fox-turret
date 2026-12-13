@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Зона «не стрелять»</title>
+<style>
+  :root { --bg:#111418; --card:#1b2027; --line:#2a313b; --text:#e6e9ee; --dim:#8a94a3;
+          --fox:#ff8a3d; --fire:#ff4d4d; --ok:#4ade80; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 -apple-system, system-ui, sans-serif; }
+  header { padding:12px 16px 8px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .hint { color:var(--dim); font-size:13px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; padding:8px 16px; }
+  button { border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:16px;
+           padding:7px 13px; font:inherit; font-size:14px; }
+  button.on { background:var(--text); color:var(--bg); border-color:var(--text); }
+  button.main { background:var(--fire); border-color:var(--fire); color:#fff; font-weight:600; }
+  button:disabled { opacity:.4; }
+  .wrap { overflow-x:auto; padding:0 16px; }
+  .view { position:relative; width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; overflow:hidden; touch-action:manipulation; }
+  .view.big { width:220%; }
+  .view img, .view canvas { position:absolute; inset:0; width:100%; height:100%; }
+  .stat { padding:8px 16px; font-size:14px; }
+  .stat b { color:var(--ok); }
+  .legend { padding:0 16px 24px; color:var(--dim); font-size:13px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; vertical-align:middle; margin-right:4px; }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--bg);
+           padding:8px 14px; border-radius:10px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚫 Зона «не стрелять»</h1>
+  <div class="hint">Обведи пальцем верх стен и всё за ними: «+ Зона», тапы по углам, «Готово». Лиса, у которой
+    ноги или центр в зоне, — не цель. Тап по готовой зоне — выбрать её (удалить).</div>
+</header>
+<div class="bar">
+  <button id="bLive" class="on">Живой</button>
+  <button id="bDay">Днём</button>
+  <button id="bBig">Крупнее</button>
+</div>
+<div class="wrap"><div class="view" id="view"><img id="img" alt=""><canvas id="cv"></canvas></div></div>
+<div class="bar">
+  <button id="bNew">+ Зона</button>
+  <button id="bDone" disabled>Готово</button>
+  <button id="bUndo" disabled>↶ Точка</button>
+  <button id="bDel" disabled>✕ Зона</button>
+  <button id="bSave" class="main" disabled>Сохранить</button>
+</div>
+<div class="stat" id="stat"></div>
+<div class="legend">
+  <span class="dot" style="background:var(--fire)"></span>прошлые «выстрелы» (лог), точка = ноги лисы ·
+  <span class="dot" style="background:var(--ok)"></span>их закроет зона ·
+  <span class="dot" style="background:#9ca3af"></span>уже остановлены зоной
+</div>
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+let zones = [], cur = null, sel = -1, fires = [], dayJpg = null, src = 'live', dirty = false, liveTimer = null;
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show');
+  clearTimeout(e._h); e._h = setTimeout(() => e.classList.remove('show'), 2200); }
+
+function inPoly(p, z) {  // луч вправо: чётность пересечений
+  let c = false;
+  for (let i = 0, j = z.length - 1; i < z.length; j = i++) {
+    const [xi, yi] = z[i], [xj, yj] = z[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+const covered = f => zones.some(z => inPoly(f.feet, z) || inPoly(f.center, z));
+
+function draw() {
+  const cv = $('cv'), r = cv.getBoundingClientRect(), k = devicePixelRatio || 1;
+  cv.width = r.width * k; cv.height = r.height * k;
+  const g = cv.getContext('2d'); g.scale(k, k);
+  const W = r.width, H = r.height, P = ([x, y]) => [x * W, y * H];
+  zones.forEach((z, i) => {
+    g.beginPath(); z.forEach((p, j) => g[j ? 'lineTo' : 'moveTo'](...P(p))); g.closePath();
+    g.fillStyle = i === sel ? 'rgba(255,77,77,.45)' : 'rgba(255,77,77,.25)'; g.fill();
+    g.lineWidth = i === sel ? 3 : 2; g.strokeStyle = '#ff4d4d'; g.stroke();
+  });
+  if (cur) {
+    g.beginPath(); cur.forEach((p, j) => g[j ? 'lineTo' : 'moveTo'](...P(p)));
+    g.strokeStyle = '#ffd166'; g.lineWidth = 2; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
+    cur.forEach(p => { g.beginPath(); g.arc(...P(p), 5, 0, 7); g.fillStyle = '#ffd166'; g.fill(); });
+  }
+  let hit = 0, open = 0;
+  fires.forEach(f => {
+    const c = f.kind === 'zoned' ? '#9ca3af' : covered(f) ? '#4ade80' : '#ff4d4d';
+    if (f.kind === 'fires') covered(f) ? hit++ : open++;
+    g.beginPath(); g.arc(...P(f.feet), 4.5, 0, 7); g.fillStyle = c; g.fill();
+    g.lineWidth = 1; g.strokeStyle = '#000'; g.stroke();
+  });
+  $('stat').innerHTML = `Зон: ${zones.length}. Прошлых «выстрелов» в логе: ${hit + open}, зона закроет <b>${hit}</b>` +
+    (dirty ? ' · <span style="color:#ffd166">не сохранено</span>' : '');
+  $('bDone').disabled = !cur || cur.length < 3;
+  $('bUndo').disabled = !cur || !cur.length;
+  $('bDel').disabled = sel < 0 || !!cur;
+  $('bSave').disabled = !dirty || !!cur;
+  $('bNew').disabled = !!cur;
+}
+
+function setSrc(s) {
+  src = s; $('bLive').classList.toggle('on', s === 'live'); $('bDay').classList.toggle('on', s === 'day');
+  clearTimeout(liveTimer);
+  if (s === 'day') { if (dayJpg) $('img').src = dayJpg; else toast('Нет дневного кадра за неделю'); return; }
+  const tick = () => { const im = new Image();
+    im.onload = () => { if (src === 'live') { $('img').src = im.src; liveTimer = setTimeout(tick, 1000); } };
+    im.onerror = () => { liveTimer = setTimeout(tick, 3000); };
+    im.src = '/live.jpg?t=' + Date.now(); };
+  tick();
+}
+
+$('cv').addEventListener('click', e => {
+  const r = e.target.getBoundingClientRect();
+  const p = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  if (cur) { cur.push(p.map(v => +v.toFixed(4))); }
+  else { sel = zones.findIndex(z => inPoly(p, z)); }
+  draw();
+});
+$('bNew').onclick = () => { cur = []; sel = -1; draw(); toast('Тапай по углам зоны'); };
+$('bUndo').onclick = () => { cur.pop(); draw(); };
+$('bDone').onclick = () => { zones.push(cur); cur = null; dirty = true; draw(); };
+$('bDel').onclick = () => { if (confirm('Удалить выбранную зону?')) { zones.splice(sel, 1); sel = -1; dirty = true; draw(); } };
+$('bLive').onclick = () => setSrc('live');
+$('bDay').onclick = () => setSrc('day');
+$('bBig').onclick = () => { $('view').classList.toggle('big'); $('bBig').classList.toggle('on'); draw(); };
+$('bSave').onclick = async () => {
+  const r = await fetch('/api/nofire', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify({ zones }) });
+  if (r.ok) { dirty = false; draw(); toast('Сохранено — регистратор подхватит сам'); }
+  else toast('Ошибка: ' + await r.text());
+};
+window.addEventListener('resize', draw);
+window.addEventListener('beforeunload', e => { if (dirty || cur) { e.preventDefault(); e.returnValue = ''; } });
+$('img').onload = draw;
+
+fetch('/api/nofire').then(r => r.json()).then(d => {
+  zones = d.zones; fires = d.fires; dayJpg = d.day_jpg; draw(); setSrc('live');
+});
+</script>
+</body>
+</html>
