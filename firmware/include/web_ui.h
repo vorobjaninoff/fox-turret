@@ -118,6 +118,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <button id="armBtn" style="flex:1">Взвести</button>
       <button id="fireBtn" style="flex:2" disabled>💦 Огонь</button>
     </div>
+    <div class="row"><button id="valveBtn" style="flex:1">Клапан (тест): открыть</button></div>
   </section>
 
   <section class="toggles">
@@ -139,6 +140,7 @@ $('invPan').checked = inv.pan; $('invTilt').checked = inv.tilt;
 const REASONS = {
   refused_cooldown: 'Пауза между выстрелами — подожди',
   refused_frost: 'Мороз: стрельба заблокирована',
+  refused_sector: 'Вне сектора: туда вода уйдёт к соседям',
   refused_already_firing: 'Уже стреляет',
 };
 
@@ -179,6 +181,10 @@ function draw(){
 
 function onStatus(j){
   st = j; setLink(true);
+  if (j.rssi !== undefined) {  // сила Wi-Fi, dBm: ближе к нулю — лучше
+    const q = j.rssi >= -60 ? 'отлично' : j.rssi >= -70 ? 'хорошо' : j.rssi >= -80 ? 'слабо' : 'очень слабо';
+    $('linkTxt').textContent = `на связи · ${j.rssi} dBm (${q})`;
+  }
   // Цель с платы (например, сторож отправил в парковку) — если пользователь сейчас не управляет.
   if (!dragging && Date.now() - lastUserCmd > 1500) tgt = [j.target_pan, j.target_tilt];
   $('sPan').textContent = j.pan.toFixed(0)+'°';
@@ -190,6 +196,7 @@ function onStatus(j){
   if (document.activeElement !== $('spd')) { $('spd').min = Math.max(10, j.speed_min); $('spd').max = j.speed_max; $('spd').value = j.speed; }
   $('spdTxt').textContent = j.speed;
   $('fireBtn').disabled = !armed || j.cooldown_ms > 0 || j.valve_open || j.frost_block;
+  $('valveBtn').textContent = j.valve_open ? 'Клапан (тест): ЗАКРЫТЬ' : 'Клапан (тест): открыть';
   if (j.result && REASONS[j.result]) toast(REASONS[j.result]);
   draw();
 }
@@ -250,6 +257,9 @@ $('fireBtn').addEventListener('click', async () => {
   const j = await api(`/fire?ms=${fireMs}`);
   if (j && j.result === 'fired') toast(`Выстрел ${fireMs} мс`);
 });
+
+// ВРЕМЕННО: клапан тогглом (до 30 с), для отладки MOSFET.
+$('valveBtn').addEventListener('click', () => api(`/valve?open=${st && st.valve_open ? 0 : 1}`));
 
 $('invPan').addEventListener('change', e => { inv.pan = e.target.checked; store.set('invPan', inv.pan ? '1':'0'); draw(); });
 $('invTilt').addEventListener('change', e => { inv.tilt = e.target.checked; store.set('invTilt', inv.tilt ? '1':'0'); draw(); });
