@@ -142,6 +142,8 @@ const REASONS = {
   refused_frost: 'Мороз: стрельба заблокирована',
   refused_sector: 'Вне сектора: туда вода уйдёт к соседям',
   refused_already_firing: 'Уже стреляет',
+  refused_servos_off: 'Сервы отпущены — сначала наведись',
+  refused_servos_settling: 'Сервы только что взяты — секунду',
 };
 
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show');

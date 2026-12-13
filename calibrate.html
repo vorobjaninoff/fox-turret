@@ -133,7 +133,7 @@ const inv = { pan: (store.get('invPan') ?? '1') === '1', tilt: store.get('invTil
 $('invPan').checked = inv.pan; $('invTilt').checked = inv.tilt;
 
 function toast(t){ const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(e._h); e._h = setTimeout(()=>e.classList.remove('show'), 2200); }
-const REASONS = { refused_frost: 'Мороз — клапан не откроется', refused_out_of_reach: 'Вне досягаемости/сектора — не стреляю', busy: 'Ещё идёт прошлый выстрел', refused_sector: 'Вне сектора — к соседям не стреляем', refused_cooldown: 'Перезарядка', refused_already_firing: 'Клапан уже открыт', no_turret: 'Турель не отвечает' };
+const REASONS = { refused_frost: 'Мороз — клапан не откроется', refused_out_of_reach: 'Вне досягаемости/сектора — не стреляю', busy: 'Ещё идёт прошлый выстрел', refused_sector: 'Вне сектора — к соседям не стреляем', refused_cooldown: 'Перезарядка', refused_already_firing: 'Клапан уже открыт', refused_servos_off: 'Сервы отпущены — сначала наведись', refused_servos_settling: 'Сервы только что взяты — повтори', no_turret: 'Турель не отвечает' };
 
 async function api(path){
   const c = new AbortController(); const h = setTimeout(()=>c.abort(), 3500);

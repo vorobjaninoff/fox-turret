@@ -108,6 +108,7 @@ const float SPEED_MIN = 5, SPEED_MAX = 600;
 
 const uint32_t PARK_AFTER_SHOT_MS = 1000;  // через сколько после выстрела уезжать в парковку
 const uint32_t DETACH_AFTER_MS = 2000;     // сколько стоять в парковке перед тем, как отпустить сервы
+const uint32_t SERVO_SETTLE_MS = 500;      // после захвата серв: ствол рывком возвращается из провиса — не стрелять
 
 // ---------- Состояние ----------
 WebServer server(80);
@@ -122,6 +123,7 @@ float savedPan = NAN, savedTilt = NAN;         // что записано в п�
 float defaultSpeed = DEFAULT_SPEED_DEG_S;      // скорость по умолчанию
 float moveSpeed = DEFAULT_SPEED_DEG_S;         // скорость текущего движения
 bool servosOn = false;                         // подаём ли сигнал на сервы
+uint32_t servosOnAt = 0;                       // когда взяли сервы (для SERVO_SETTLE_MS)
 bool holdOn = false;                           // режим калибровки: держать сервы, не отпускать
 uint32_t lastMoveAt = 0;
 
@@ -192,11 +194,12 @@ void servosAttach() {
   writeServo(PIN_PAN, curPan);
   writeServo(PIN_TILT, curTilt);
   servosOn = true;
-  lastMoveAt = millis();
+  servosOnAt = lastMoveAt = millis();
 }
 
 void servosDetach() {
   if (!servosOn) return;
+  closeValve();  // отпущенный ствол провисает и гуляет от ветра — вода ушла бы куда попало
   ledcDetach(PIN_PAN);
   ledcDetach(PIN_TILT);
   panUs = tiltUs = 0;
@@ -300,6 +303,7 @@ void handleAim() {
   if (!server.hasArg("pan") || !server.hasArg("tilt")) return sendStatus(400, "need_pan_and_tilt");
   float speed = server.hasArg("speed") ? server.arg("speed").toFloat() : 0;
   setTarget(server.arg("pan").toFloat(), server.arg("tilt").toFloat(), speed);
+  servosAttach();  // «наведись» = держи, даже если уже стоим там (иначе выстрел сюда получит refused_servos_off)
   sendStatus(200, "ok");
 }
 
@@ -315,9 +319,17 @@ void handleConfig() {
   sendStatus(200, "ok");
 }
 
+// Сервы не держат ствол — куда он смотрит, неизвестно (провис, ветер, рукой повернули).
+const char *servoRefusal() {
+  if (!servosOn) return "refused_servos_off";
+  if (millis() - servosOnAt < SERVO_SETTLE_MS) return "refused_servos_settling";
+  return nullptr;
+}
+
 // Выстрел со всеми проверками. Возвращает "fired" или причину отказа.
 const char *tryFire(long requestedMs) {
   if (valveOpen) return "refused_already_firing";
+  if (const char *r = servoRefusal()) return r;
   if (frostBlocked()) return "refused_frost";
   if (cooldownLeft() > 0) return "refused_cooldown";
   if (!inFireSector(curPan, curTilt) || !inFireSector(tgtPan, tgtTilt)) return "refused_sector";
@@ -343,6 +355,7 @@ void handleValveTest() {
     return sendStatus(200, "valve_closed");
   }
   if (valveOpen) return sendStatus(409, "refused_already_firing");
+  if (const char *r = servoRefusal()) return sendStatus(409, r);
   if (frostBlocked()) return sendStatus(409, "refused_frost");
   if (!inFireSector(curPan, curTilt) || !inFireSector(tgtPan, tgtTilt)) return sendStatus(409, "refused_sector");
   valveDuration = VALVE_TEST_MAX_MS;
@@ -549,6 +562,9 @@ void loop() {
     closeValve();
     Serial.printf("Сектор: pan=%.1f tilt=%.1f выше потолка — клапан закрыт\n", curPan, curTilt);
   }
+
+  // Сервы отпустились при открытой воде (не должно случаться, но) — закрыть.
+  if (valveOpen && !servosOn) closeValve();
 
   // После выстрела — в парковку.
   if (parkAfterShot && !valveOpen && millis() - valveClosedAt >= PARK_AFTER_SHOT_MS) {

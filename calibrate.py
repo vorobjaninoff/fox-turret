@@ -156,6 +156,9 @@ def shoot(base, aimer, x, y, ms):
     time.sleep(0.3)  # серва дотягивает и успокаивается, иначе струя смажется
     code, body = turret(base, "fire", f"ms={ms}")
     r = json.loads(body)
+    if r.get("result") == "refused_servos_settling":  # сервы только что взяли — ствол дотягивается из провиса
+        time.sleep(0.5)
+        r = json.loads(turret(base, "fire", f"ms={ms}")[1])
     return {**res, "result": r.get("result"), "t_aim": round(t_arrive - t0, 2), "t_fire": round(time.time() - t0, 2)}
 
 
