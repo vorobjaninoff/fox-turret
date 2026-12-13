@@ -51,7 +51,7 @@ def read_key(scr):
     return None
 KEEPALIVE_S = 1.0
 # Как в прошивке (firmware/src/main.cpp) — держать одинаковыми.
-PAN_RANGE, TILT_RANGE = (33, 111), (40, 130)  # поворот — края сектора (TILT_CEILING в прошивке)
+PAN_RANGE, TILT_RANGE = (33, 118), (40, 130)  # поворот — края сектора (TILT_CEILING в прошивке)
 PARK = (90, 90)
 LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "jog.log")
 
