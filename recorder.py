@@ -35,6 +35,7 @@ from ultralytics import YOLO
 
 from camera import load_camera_url, masked
 from detect import pick_device
+from autofire import AutoFire, env
 from nofire import NoFire
 
 ROOT = Path(__file__).parent
@@ -284,7 +285,7 @@ def save_event(ev, buf, out_root):
     lst.unlink()
     if ev["best"] is not None:
         cv2.imwrite(str(dst / (name + ".jpg")), ev["best"], [cv2.IMWRITE_JPEG_QUALITY, 85])
-    meta = {k: ev[k] for k in ("start", "end", "tags", "fires", "zoned", "max_conf", "dets")}
+    meta = {k: ev[k] for k in ("start", "end", "tags", "fires", "zoned", "shots", "max_conf", "dets")}
     meta["tags"] = tags
     meta["clip_start"] = datetime.strptime(segs[0].stem, "%Y%m%d_%H%M%S").timestamp()
     (dst / (name + ".json")).write_text(json.dumps(meta))
@@ -321,6 +322,8 @@ def main():
     ap.add_argument("--max-event", type=float, default=300, help="длинное событие режется на куски, с")
     ap.add_argument("--max-gb", type=float, default=50)
     ap.add_argument("--out", default=str(ROOT / "footage/live"))
+    ap.add_argument("--turret", choices=("off", "dry", "wet"), default=None,
+                    help="турель: off — только лог, dry — наводиться без воды, wet — стрелять (по умолчанию TURRET_MODE из .env, иначе off)")
     args = ap.parse_args()
 
     url = load_camera_url().replace("/stream2", "/stream1")
@@ -332,11 +335,17 @@ def main():
     device = pick_device()
     max_bytes = args.max_gb * 1e9
     log(f"камера {masked(url)}, модель {args.model}, лимит {args.max_gb:g} ГБ → {out_root}")
+    turret_mode = args.turret or env("TURRET_MODE", "off")
+    if turret_mode not in ("off", "dry", "wet"):
+        sys.exit(f"TURRET_MODE={turret_mode}: нужно off, dry или wet")
+    log(f"турель: {turret_mode}" + {"off": " (выстрел только в логе)", "dry": " (наводимся без воды)",
+                                     "wet": " — БОЕВОЙ РЕЖИМ, стреляем водой"}[turret_mode])
 
     while True:
         cam.start()
         motion, rule = Motion(args.motion_area), FireRule(args.fire_conf, static=load_static(out_root),
                                                              nofire=NoFire(W, H))
+        turret = AutoFire(env("TURRET_URL", "http://turret.local"), turret_mode, W, H, rule, log)
         model.predictor = None  # трекер с нуля после переподключения
         ev, last_clean, frames = None, time.time(), 0
         while (frame := cam.read()) is not None:
@@ -352,6 +361,7 @@ def main():
                     dets.append((int(tid), r.names[int(b.cls)], round(float(b.conf), 3),
                                  [round(v) for v in b.xyxy[0].tolist()]))
             fires = rule(dets, now)
+            turret.update(dets, now)
             if rule.new_static:
                 log(f"вечное место: {rule.new_static} — «лиса» стоит 5 минут, запоминаю")
                 save_static(out_root, rule.static)
@@ -361,7 +371,7 @@ def main():
             trigger = moving or bool(animals)
 
             if trigger and ev is None:
-                ev = {"start": now, "end": now, "pre": args.pre, "post": args.post, "tags": set(), "fires": [], "zoned": [],
+                ev = {"start": now, "end": now, "pre": args.pre, "post": args.post, "tags": set(), "fires": [], "zoned": [], "shots": [],
                       "max_conf": {}, "dets": [], "best": None, "best_score": -1}
             if ev is not None:
                 if trigger:
@@ -377,8 +387,12 @@ def main():
                 for tid, xyxy in fires:
                     ev["tags"].add("fire")
                     ev["fires"].append([round(now - ev["start"], 1), tid, xyxy])
-                    log(f"🦊💦 ВЫСТРЕЛ (только лог): трек {tid}, рамка {xyxy}")
+                    went = turret.engage(tid, xyxy)
+                    log(f"🦊💦 ВЫСТРЕЛ ({turret_mode if went else 'только лог'}): трек {tid}, рамка {xyxy}")
                     score += 10
+                for tid, res in turret.results():
+                    ev["shots"].append([round(now - ev["start"], 1), tid, res])
+                    log(f"🎯 турель, трек {tid}: {res}")
                 for tid, xyxy in zoned:
                     ev["zoned"].append([round(now - ev["start"], 1), tid, xyxy])
                     log(f"🚫 лиса в зоне «не стрелять»: трек {tid}, рамка {xyxy}")
