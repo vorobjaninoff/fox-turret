@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#14110f">
+<title>Калибровка турели</title>
+<style>
+:root{
+  --bg:#f6f3ee; --card:#fffdf9; --ink:#1d1a17; --muted:#7a7068; --line:#e3ddd4;
+  --accent:#e0661b; --accent-ink:#fff; --ok:#2f8a4c; --bad:#c23b2b; --water:#1f74c9; --pad:#efe9e0;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#14110f; --card:#1d1916; --ink:#f1ebe3; --muted:#9c9187; --line:#2e2823;
+    --accent:#f07a2c; --accent-ink:#1a0f07; --ok:#5cc27d; --bad:#ef6a57; --water:#4a9be8; --pad:#231e1a;
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:10px 12px 28px;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{font-size:18px;margin:0}
+.link{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
+.dot.on{background:var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px}
+.lbl{font-size:12px;color:var(--muted)}
+button{font:inherit;color:var(--ink);background:var(--pad);border:1px solid var(--line);border-radius:10px;
+  min-height:44px;padding:0 12px;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.4}
+button.sel{background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#view{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;touch-action:manipulation}
+#cam{width:100%;height:100%;display:block;object-fit:fill}
+.pt,.mark{position:absolute;transform:translate(-50%,-50%);pointer-events:none}
+.pt{width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--accent-ink);
+  font:700 11px/20px sans-serif;text-align:center;box-shadow:0 0 0 2px #0008}
+.mark{width:34px;height:34px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #000a}
+.mark::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff;border-radius:50%}
+#age{position:absolute;right:6px;bottom:6px;font:12px monospace;color:#fff;background:#0009;padding:1px 6px;border-radius:4px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+.stats b{display:block;font-size:17px}
+.ctl{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}
+.dpad{display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,48px);gap:5px}
+.dpad button{padding:0;font-size:18px}
+.side{display:flex;flex-direction:column;gap:8px}
+#valveBtn{background:var(--water);color:#fff;border:none;font-weight:600;min-height:52px}
+#valveBtn.open{background:var(--bad)}
+#saveBtn{background:var(--accent);color:var(--accent-ink);border:none;font-weight:600;min-height:52px}
+ol{margin:0;padding-left:22px}
+li{padding:5px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px}
+li span{font-variant-numeric:tabular-nums}
+li button{min-height:34px;padding:0 10px;font-size:13px}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);
+  padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+.help{font-size:13px;color:var(--muted);margin:0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Калибровка 🎯</h1>
+    <div class="link"><span id="dot" class="dot"></span><span id="linkTxt">нет связи</span></div>
+  </header>
+
+  <div id="view">
+    <img id="cam" alt="">
+    <div id="marks"></div>
+    <span id="age">—</span>
+  </div>
+  <p class="help">Открой воду, наведи струю, тапни на кадре, куда она падает → «Сохранить точку».</p>
+
+  <div class="card stats">
+    <div><span class="lbl">Поворот</span><b id="sPan">—</b></div>
+    <div><span class="lbl">Наклон</span><b id="sTilt">—</b></div>
+    <div><span class="lbl">Клапан</span><b id="sValve">—</b></div>
+    <div><span class="lbl">Темп.</span><b id="sTemp">—</b></div>
+  </div>
+
+  <div class="card ctl">
+    <div class="dpad">
+      <span></span><button data-d="up">▲</button><span></span>
+      <button data-d="left">◀</button><button id="parkBtn" title="Парковка">⌂</button><button data-d="right">▶</button>
+      <span></span><button data-d="down">▼</button><span></span>
+    </div>
+    <div class="side">
+      <div class="row" id="steps"><span class="lbl">Шаг</span>
+        <button data-s="0.5">0.5°</button><button data-s="1" class="sel">1°</button><button data-s="3">3°</button><button data-s="10">10°</button></div>
+      <button id="valveBtn">💧 Открыть воду</button>
+      <button id="saveBtn" disabled>Тапни на кадре…</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><b>Точки</b><span class="lbl" id="ptCount">0</span></div>
+    <p class="help">Тап по точке — турель наведётся туда (проверить). Цель — 8–10 точек: близко, далеко, по краям.</p>
+    <ol id="pts"></ol>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><b>Потолок по направлениям</b><span class="lbl" id="ceilCount">0</span></div>
+    <p class="help">Иди по направлениям от одного края до другого, примерно через 10°. В каждом: вода открыта, поднимай ствол,
+      пока струя ещё падает на НАШУ сторону с запасом → «Потолок здесь». Крайние записи = края поворота: дальше турель не поедет.</p>
+    <div class="row" style="margin-top:6px"><button id="ceilBtn">⤒ Потолок здесь</button></div>
+    <ol id="ceil" style="margin-top:6px"></ol>
+  </div>
+
+  <div class="card row">
+    <label><input type="checkbox" id="invPan"> зеркально ⇄</label>
+    <label><input type="checkbox" id="invTilt"> зеркально ⇅</label>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = { get: k => localStorage.getItem('cal_'+k), set: (k,v) => localStorage.setItem('cal_'+k, v) };
+let st = null, tgt = null, step = 1, mark = null, calib = {points: [], sector: {}};
+const inv = { pan: (store.get('invPan') ?? '1') === '1', tilt: store.get('invTilt') === '1' };  // эта сборка: ⇄ зеркально
+$('invPan').checked = inv.pan; $('invTilt').checked = inv.tilt;
+
+function toast(t){ const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(e._h); e._h = setTimeout(()=>e.classList.remove('show'), 2200); }
+const REASONS = { refused_frost: 'Мороз — клапан не откроется', refused_sector: 'Вне сектора — к соседям не стреляем', refused_cooldown: 'Перезарядка', refused_already_firing: 'Клапан уже открыт', no_turret: 'Турель не отвечает' };
+
+async function api(path){
+  const c = new AbortController(); const h = setTimeout(()=>c.abort(), 3500);
+  try {
+    const r = await fetch(path, {signal: c.signal, cache: 'no-store'});
+    const j = await r.json(); onStatus(j); return j;
+  } catch(e){ link(false); return null; } finally { clearTimeout(h); }
+}
+function link(on){ $('dot').classList.toggle('on', on); $('linkTxt').textContent = on ? 'турель на связи' : 'нет связи'; }
+
+function onStatus(j){
+  if (!j || j.result === 'no_turret'){ link(false); if (j) toast(REASONS.no_turret); return; }
+  if (j.pan === undefined) return;
+  st = j; link(true);
+  if (!tgt) tgt = [j.target_pan, j.target_tilt];
+  $('sPan').textContent = j.pan.toFixed(1)+'°';
+  $('sTilt').textContent = j.tilt.toFixed(1)+'°';
+  $('sValve').textContent = j.valve_open ? 'ОТКРЫТ' : (j.in_sector === false ? 'вне сектора' : 'закрыт');
+  $('sTemp').textContent = j.temp_c === null ? '—' : j.temp_c.toFixed(0)+'°';
+  $('valveBtn').textContent = j.valve_open ? '✋ Закрыть воду' : '💧 Открыть воду';
+  $('valveBtn').classList.toggle('open', j.valve_open);
+  if (REASONS[j.result]) toast(REASONS[j.result]);
+}
+setInterval(() => api('/t/status'), 1000);  // заодно держит «сторожа» турели
+api('/t/status');
+
+// ---- кадр ----
+function nextFrame(){
+  const img = new Image();
+  img.onload = () => { $('cam').src = img.src; setTimeout(nextFrame, 250); };
+  img.onerror = () => setTimeout(nextFrame, 1500);
+  img.src = '/frame.jpg?t=' + Date.now();
+}
+nextFrame();
+setInterval(async () => {
+  try { const r = await fetch('/frame.jpg', {method:'GET', cache:'no-store'}); $('age').textContent = r.ok ? 'кадр '+r.headers.get('X-Frame-Age')+' с' : 'нет кадра'; }
+  catch(e){ $('age').textContent = 'нет кадра'; }
+}, 3000);
+
+$('view').addEventListener('click', e => {
+  const r = $('view').getBoundingClientRect();
+  mark = {x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height};
+  drawMarks();
+});
+
+function drawMarks(){
+  let h = calib.points.map((p,i) => `<div class="pt" style="left:${p.x*100}%;top:${p.y*100}%">${i+1}</div>`).join('');
+  if (mark) h += `<div class="mark" style="left:${mark.x*100}%;top:${mark.y*100}%"></div>`;
+  $('marks').innerHTML = h;
+  $('saveBtn').disabled = !mark || !st;
+  $('saveBtn').textContent = mark ? 'Сохранить точку' : 'Тапни на кадре…';
+}
+
+// ---- управление ----
+function aim(pan, tilt){
+  if (!st) return;
+  tgt = [Math.max(st.pan_min, Math.min(st.pan_max, pan)), Math.max(st.tilt_min, Math.min(st.tilt_max, tilt))];
+  api(`/t/aim?pan=${tgt[0].toFixed(1)}&tilt=${tgt[1].toFixed(1)}&speed=90`);
+}
+document.querySelectorAll('[data-d]').forEach(b => b.addEventListener('click', () => {
+  if (!st) return;
+  const base = tgt || [st.target_pan, st.target_tilt];
+  const sp = inv.pan ? -1 : 1, stl = inv.tilt ? -1 : 1, d = b.dataset.d;
+  aim(base[0] + (d==='right' ? step*sp : d==='left' ? -step*sp : 0),
+      base[1] + (d==='up' ? step*stl : d==='down' ? -step*stl : 0));
+}));
+document.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => {
+  step = +b.dataset.s; document.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('sel', x === b));
+}));
+$('parkBtn').addEventListener('click', () => { tgt = null; api('/t/park'); });
+$('valveBtn').addEventListener('click', () => api(`/t/valve?open=${st && st.valve_open ? 0 : 1}`));
+$('invPan').addEventListener('change', e => { inv.pan = e.target.checked; store.set('invPan', inv.pan ? '1' : '0'); });
+$('invTilt').addEventListener('change', e => { inv.tilt = e.target.checked; store.set('invTilt', inv.tilt ? '1' : '0'); });
+
+// ---- точки и сектор ----
+async function loadCalib(){
+  try { calib = await (await fetch('/api/calib', {cache:'no-store'})).json(); } catch(e){ toast('Не прочитал calibration.json'); }
+  calib.points ||= []; calib.sector ||= {};
+  render();
+}
+async function saveCalib(){
+  try {
+    const r = await fetch('/api/calib', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(calib)});
+    if (!r.ok) throw 0;
+    return true;
+  } catch(e){ toast('Не сохранилось!'); return false; }
+}
+function render(){
+  $('ptCount').textContent = calib.points.length;
+  $('pts').innerHTML = calib.points.map((p,i) =>
+    `<li><span data-go="${i}">${(p.x*100).toFixed(0)}%, ${(p.y*100).toFixed(0)}% → ${p.pan.toFixed(1)}° / ${p.tilt.toFixed(1)}°</span>`+
+    `<button data-del="${i}">удалить</button></li>`).join('');
+  const ceil = calib.sector.ceiling || [];
+  $('ceilCount').textContent = ceil.length;
+  $('ceil').innerHTML = ceil.map((c,i) =>
+    `<li><span data-cgo="${i}">поворот ${c.pan.toFixed(1)}° → наклон ≤ ${c.tilt.toFixed(1)}°</span><button data-cdel="${i}">удалить</button></li>`).join('');
+  drawMarks();
+}
+$('pts').addEventListener('click', async e => {
+  const del = e.target.dataset.del, go = e.target.dataset.go;
+  if (del !== undefined){
+    if (!confirm(`Удалить точку ${+del+1}?`)) return;
+    calib.points.splice(+del, 1); if (await saveCalib()) render();
+  } else if (go !== undefined){
+    const p = calib.points[+go]; aim(p.pan, p.tilt); mark = {x: p.x, y: p.y}; drawMarks();
+  }
+});
+$('saveBtn').addEventListener('click', async () => {
+  if (!mark || !st) return;
+  if (Math.abs(st.pan - st.target_pan) > 0.2 || Math.abs(st.tilt - st.target_tilt) > 0.2) return toast('Турель ещё едет — подожди');
+  calib.points.push({x: +mark.x.toFixed(4), y: +mark.y.toFixed(4), pan: st.pan, tilt: st.tilt, t: new Date().toISOString()});
+  if (await saveCalib()){ toast(`Точка ${calib.points.length} сохранена`); mark = null; render(); }
+  else calib.points.pop();
+});
+$('ceilBtn').addEventListener('click', async () => {
+  if (!st) return;
+  if (Math.abs(st.pan - st.target_pan) > 0.2 || Math.abs(st.tilt - st.target_tilt) > 0.2) return toast('Турель ещё едет — подожди');
+  const c = (calib.sector.ceiling ||= []).filter(e => Math.abs(e.pan - st.pan) > 1);  // то же направление — заменяем
+  c.push({pan: st.pan, tilt: st.tilt}); c.sort((a,b) => a.pan - b.pan); calib.sector.ceiling = c;
+  if (await saveCalib()){ toast(`Потолок: поворот ${st.pan.toFixed(0)}° → наклон ≤ ${st.tilt.toFixed(0)}°`); render(); }
+});
+$('ceil').addEventListener('click', async e => {
+  const del = e.target.dataset.cdel, go = e.target.dataset.cgo;
+  if (del !== undefined){
+    if (!confirm('Удалить эту запись потолка?')) return;
+    calib.sector.ceiling.splice(+del, 1); if (await saveCalib()) render();
+  } else if (go !== undefined){ const c = calib.sector.ceiling[+go]; aim(c.pan, c.tilt); }
+});
+loadCalib();
+</script>
+</body>
+</html>

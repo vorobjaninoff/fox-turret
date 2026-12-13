@@ -64,13 +64,41 @@ const bool TEMP_SENSOR_REQUIRED = false;
 // Парковка — «нейтраль»: ствол прямо и горизонтально.
 // За пределами 0–180° (импульс короче 500 / длиннее 2500 мкс) DS3218 срывается в непрерывное
 // вращение и накручивает провода — проверено 30.11.2026. Поэтому запас 2° с каждой стороны.
-// TODO этап 3: граница соседского участка справа (угол найти на установленной турели) — сюда же,
-// плюс сектор стрельбы с запасом на веер и ветер и потолок наклона (дуга через забор). См. CLAUDE.md.
 // 03.12.2026 турель пересобрана: качалки надеты так, что 90° = ствол прямо и горизонтально.
-// Наклон: низ 40° — задан вручную; верх 130° — временно расслаблен, упор ещё не найден
-// (TODO найти jog.py и поставить с запасом 3°).
-const float PAN_MIN = 2, PAN_MAX = 178, PAN_PARK = 90;
+// Наклон: низ 40° — задан вручную; верх 130° — механика, упор ещё не найден (дальше всё равно режет потолок).
 const float TILT_MIN = 40, TILT_MAX = 130, TILT_PARK = 90;
+
+// ---------- Сектор стрельбы: соседи слева и справа, там дети ----------
+// Потолок наклона по направлениям: «поворот → макс. наклон», при котором струя ещё падает на НАШУ сторону.
+// Снят calibrate.py на установленной турели 13.12.2026 (calibration.json → sector.ceiling).
+// Между записями — прямая линия. Крайние записи = края поворота: дальше турель не поедет вовсе.
+// НЕ меняется по Wi-Fi (/config) — только перепрошивкой. Перенесли турель/форсунку — снять заново.
+struct CeilPoint { float pan, tilt; };
+const CeilPoint TILT_CEILING[] = {
+  {33, 78}, {51, 84}, {60, 90}, {66, 105}, {90, 105}, {93, 99}, {111, 93},
+  {118, 90},  // 13.12: ближний левый угол у забора — по словам хозяина, до 90° струя остаётся у нас
+};
+const int N_CEIL = sizeof(TILT_CEILING) / sizeof(TILT_CEILING[0]);
+const float PAN_MIN = TILT_CEILING[0].pan, PAN_MAX = TILT_CEILING[N_CEIL - 1].pan, PAN_PARK = 90;
+// Запас для клапана: веер качает ствол на пару градусов, плюс ветер. Клапан открывается/держится открытым,
+// только если даже в худшей точке окна ±FIRE_SWAY_DEG по повороту ствол ниже потолка на FIRE_MARGIN_DEG.
+const float FIRE_SWAY_DEG = 3, FIRE_MARGIN_DEG = 2;
+
+float tiltCeiling(float pan) {
+  if (pan <= TILT_CEILING[0].pan) return TILT_CEILING[0].tilt;
+  for (int i = 1; i < N_CEIL; i++) {
+    const CeilPoint &a = TILT_CEILING[i - 1], &b = TILT_CEILING[i];
+    if (pan <= b.pan) return a.tilt + (b.tilt - a.tilt) * (pan - a.pan) / (b.pan - a.pan);
+  }
+  return TILT_CEILING[N_CEIL - 1].tilt;
+}
+
+// Можно ли держать клапан открытым в этом положении.
+bool inFireSector(float pan, float tilt) {
+  float lowest = 999;
+  for (float p = pan - FIRE_SWAY_DEG; p <= pan + FIRE_SWAY_DEG + 0.01f; p += 0.5f) lowest = min(lowest, tiltCeiling(p));
+  return tilt <= lowest - FIRE_MARGIN_DEG;
+}
 const int SERVO_US_MIN = 500, SERVO_US_MAX = 2500;  // DS3218: импульс на 0° и 180°
 
 // Скорость наведения, °/с. По умолчанию — медленно и тихо; меняется командой без перепрошивки.
@@ -185,7 +213,7 @@ void servosDetach() {
 // speed <= 0 — скорость по умолчанию.
 void setTarget(float pan, float tilt, float speed) {
   tgtPan = constrain(pan, PAN_MIN, PAN_MAX);
-  tgtTilt = constrain(tilt, TILT_MIN, TILT_MAX);
+  tgtTilt = constrain(tilt, TILT_MIN, min(TILT_MAX, tiltCeiling(tgtPan)));
   moveSpeed = speed > 0 ? constrain(speed, SPEED_MIN, SPEED_MAX) : defaultSpeed;
   if (!valveOpen) parkAfterShot = false;  // новая команда после выстрела отменяет автопарковку
   bool needMove = tgtPan != curPan || tgtTilt != curTilt;
@@ -248,13 +276,13 @@ void sendStatus(int code, const char *result) {
   snprintf(buf, sizeof(buf),
            "{\"result\":\"%s\",\"pan\":%.1f,\"tilt\":%.1f,\"target_pan\":%.1f,\"target_tilt\":%.1f,"
            "\"speed\":%.0f,\"servos_on\":%s,"
-           "\"valve_open\":%s,\"cooldown_ms\":%u,\"temp_c\":%s,\"frost_block\":%s,\"uptime_s\":%u,"
+           "\"valve_open\":%s,\"cooldown_ms\":%u,\"temp_c\":%s,\"frost_block\":%s,\"in_sector\":%s,\"uptime_s\":%u,"
            "\"pan_min\":%.0f,\"pan_max\":%.0f,\"tilt_min\":%.0f,\"tilt_max\":%.0f,"
            "\"park_pan\":%.0f,\"park_tilt\":%.0f,\"fire_max_ms\":%u,\"speed_min\":%.0f,\"speed_max\":%.0f}\n",
            result, curPan, curTilt, tgtPan, tgtTilt,
            defaultSpeed, servosOn ? "true" : "false",
            valveOpen ? "true" : "false", (unsigned)cooldownLeft(), tempStr,
-           frostBlocked() ? "true" : "false", (unsigned)(millis() / 1000),
+           frostBlocked() ? "true" : "false", inFireSector(curPan, curTilt) ? "true" : "false", (unsigned)(millis() / 1000),
            PAN_MIN, PAN_MAX, TILT_MIN, TILT_MAX, PAN_PARK, TILT_PARK, (unsigned)VALVE_MAX_MS,
            SPEED_MIN, SPEED_MAX);
   server.send(code, "application/json", buf);
@@ -292,6 +320,7 @@ const char *tryFire(long requestedMs) {
   if (valveOpen) return "refused_already_firing";
   if (frostBlocked()) return "refused_frost";
   if (cooldownLeft() > 0) return "refused_cooldown";
+  if (!inFireSector(curPan, curTilt) || !inFireSector(tgtPan, tgtTilt)) return "refused_sector";
   uint32_t ms = constrain(requestedMs, (long)VALVE_MIN_MS, (long)VALVE_MAX_MS);
   valveDuration = ms;
   valveOpenedAt = millis();
@@ -302,6 +331,27 @@ const char *tryFire(long requestedMs) {
   digitalWrite(PIN_VALVE, HIGH);
   Serial.printf("ВЫСТРЕЛ %u мс\n", (unsigned)ms);
   return "fired";
+}
+
+// ВРЕМЕННО (12.12.2026, отладка MOSFET): клапан тогглом — /valve?open=1 / /valve?open=0.
+// Страховки остаются: мороз, потолок VALVE_TEST_MAX_MS, сторож связи. Убрать после отладки.
+const uint32_t VALVE_TEST_MAX_MS = 30000;
+void handleValveTest() {
+  touch();
+  if (server.arg("open") != "1") {
+    closeValve();
+    return sendStatus(200, "valve_closed");
+  }
+  if (valveOpen) return sendStatus(409, "refused_already_firing");
+  if (frostBlocked()) return sendStatus(409, "refused_frost");
+  if (!inFireSector(curPan, curTilt) || !inFireSector(tgtPan, tgtTilt)) return sendStatus(409, "refused_sector");
+  valveDuration = VALVE_TEST_MAX_MS;
+  valveOpenedAt = millis();
+  valveOpen = true;
+  valveFailsafe.once_ms(VALVE_TEST_MAX_MS, closeValve);
+  digitalWrite(PIN_VALVE, HIGH);
+  Serial.println("ТЕСТ: клапан открыт (тоггл)");
+  sendStatus(200, "valve_open");
 }
 
 void handleFire() {
@@ -485,6 +535,7 @@ void setup() {
   server.on("/aim", handleAim);
   server.on("/park", handlePark);
   server.on("/fire", handleFire);
+  server.on("/valve", handleValveTest);  // ВРЕМЕННО, см. handleValveTest
   server.on("/config", handleConfig);
   server.onNotFound([]() { server.send(404, "text/plain", "unknown command\n"); });
   server.begin();
@@ -493,6 +544,11 @@ void setup() {
 void loop() {
   // Правило 1 (дубль таймера): время вышло — закрыть.
   if (valveOpen && millis() - valveOpenedAt >= valveDuration) closeValve();
+  // Сектор: ствол (в т.ч. во время движения с открытой водой) вышел за потолок — закрыть сразу.
+  if (valveOpen && !inFireSector(curPan, curTilt)) {
+    closeValve();
+    Serial.printf("Сектор: pan=%.1f tilt=%.1f выше потолка — клапан закрыт\n", curPan, curTilt);
+  }
 
   // После выстрела — в парковку.
   if (parkAfterShot && !valveOpen && millis() - valveClosedAt >= PARK_AFTER_SHOT_MS) {
