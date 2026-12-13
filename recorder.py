@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime
@@ -37,6 +38,7 @@ from detect import pick_device
 
 ROOT = Path(__file__).parent
 W, H, FPS = 1280, 720, 10
+STALL_S = 10  # столько секунд без кадров — поток считаем зависшим
 SEG = 5  # секунд в куске буфера
 PRIORITY = {"motion": 0, "person": 1, "dog": 1, "fox": 2, "fire": 3}  # что удалять первым при нехватке места
 
@@ -53,16 +55,31 @@ class Camera:
 
     def start(self):
         self.buf.mkdir(parents=True, exist_ok=True)
-        cmd = ["ffmpeg", "-v", "error", "-rtsp_transport", "tcp", "-i", self.url,
+        # -timeout: сеть молчит 5 с — ffmpeg выходит сам (иначе висит вечно, а регистратор молча слепнет).
+        # nobuffer/low_delay — не копить кадры в буфере (поток отставал до 16 с).
+        cmd = ["ffmpeg", "-v", "error", "-rtsp_transport", "tcp", "-timeout", "5000000",
+               "-fflags", "nobuffer", "-flags", "low_delay", "-i", self.url,
                "-map", "0:v", "-c", "copy", "-f", "segment", "-segment_time", str(SEG), "-reset_timestamps", "1",
                "-strftime", "1", str(self.buf / "%Y%m%d_%H%M%S.ts"),
                "-map", "0:v", "-vf", f"fps={FPS},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
         self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+        self.last = time.time()
+        threading.Thread(target=self._watchdog, args=(self.p,), daemon=True).start()
+
+    def _watchdog(self, p):
+        """Вторая страховка: кадров нет STALL_S секунд — убить ffmpeg, read() вернёт None → переподключение."""
+        while p.poll() is None:
+            if time.time() - self.last > STALL_S:
+                log(f"камера: {STALL_S} с без кадров — перезапускаю поток")
+                p.kill()
+                return
+            time.sleep(1)
 
     def read(self):
         buf = self.p.stdout.read(W * H * 3)
         if len(buf) < W * H * 3:
             return None
+        self.last = time.time()
         return np.frombuffer(buf, np.uint8).reshape(H, W, 3)
 
     def stop(self):

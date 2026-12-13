@@ -48,6 +48,7 @@ button.sel{background:var(--ink);color:var(--bg)}
 .side{display:flex;flex-direction:column;gap:8px}
 #valveBtn{background:var(--water);color:#fff;border:none;font-weight:600;min-height:52px}
 #valveBtn.open{background:var(--bad)}
+#shootBtn{background:var(--bad);color:#fff;border:none;font-weight:700;min-height:56px;font-size:17px;width:100%}
 #saveBtn{background:var(--accent);color:var(--accent-ink);border:none;font-weight:600;min-height:52px}
 ol{margin:0;padding-left:22px}
 li{padding:5px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -72,6 +73,15 @@ li button{min-height:34px;padding:0 10px;font-size:13px}
     <span id="age">—</span>
   </div>
   <p class="help">Открой воду, наведи струю, тапни на кадре, куда она падает → «Сохранить точку».</p>
+
+  <div class="card">
+    <b>🎯 Стрельба по кадру</b>
+    <p class="help">Тапни цель на кадре → «Огонь сюда». Сначала убедись, что в саду никого нет. Попал — можно сразу «Сохранить точку».</p>
+    <div class="row" id="durs" style="margin:6px 0 8px"><span class="lbl">Струя</span>
+      <button data-ms="500">0.5 с</button><button data-ms="1000" class="sel">1 с</button><button data-ms="1500">1.5 с</button></div>
+    <button id="shootBtn" disabled>🎯 Огонь сюда</button>
+    <div class="lbl" id="shootInfo" style="margin-top:6px">—</div>
+  </div>
 
   <div class="card stats">
     <div><span class="lbl">Поворот</span><b id="sPan">—</b></div>
@@ -118,12 +128,12 @@ li button{min-height:34px;padding:0 10px;font-size:13px}
 <script>
 const $ = id => document.getElementById(id);
 const store = { get: k => localStorage.getItem('cal_'+k), set: (k,v) => localStorage.setItem('cal_'+k, v) };
-let st = null, tgt = null, step = 1, mark = null, calib = {points: [], sector: {}};
+let st = null, tgt = null, step = 1, mark = null, calib = {points: [], sector: {}}, fireMs = 1000, shooting = false;
 const inv = { pan: (store.get('invPan') ?? '1') === '1', tilt: store.get('invTilt') === '1' };  // эта сборка: ⇄ зеркально
 $('invPan').checked = inv.pan; $('invTilt').checked = inv.tilt;
 
 function toast(t){ const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(e._h); e._h = setTimeout(()=>e.classList.remove('show'), 2200); }
-const REASONS = { refused_frost: 'Мороз — клапан не откроется', refused_sector: 'Вне сектора — к соседям не стреляем', refused_cooldown: 'Перезарядка', refused_already_firing: 'Клапан уже открыт', no_turret: 'Турель не отвечает' };
+const REASONS = { refused_frost: 'Мороз — клапан не откроется', refused_out_of_reach: 'Вне досягаемости/сектора — не стреляю', busy: 'Ещё идёт прошлый выстрел', refused_sector: 'Вне сектора — к соседям не стреляем', refused_cooldown: 'Перезарядка', refused_already_firing: 'Клапан уже открыт', no_turret: 'Турель не отвечает' };
 
 async function api(path){
   const c = new AbortController(); const h = setTimeout(()=>c.abort(), 3500);
@@ -138,6 +148,7 @@ function onStatus(j){
   if (!j || j.result === 'no_turret'){ link(false); if (j) toast(REASONS.no_turret); return; }
   if (j.pan === undefined) return;
   st = j; link(true);
+  if (j.rssi !== undefined) $('linkTxt').textContent = `турель · Wi-Fi ${j.rssi} dBm`;
   if (!tgt) tgt = [j.target_pan, j.target_tilt];
   $('sPan').textContent = j.pan.toFixed(1)+'°';
   $('sTilt').textContent = j.tilt.toFixed(1)+'°';
@@ -174,6 +185,7 @@ function drawMarks(){
   if (mark) h += `<div class="mark" style="left:${mark.x*100}%;top:${mark.y*100}%"></div>`;
   $('marks').innerHTML = h;
   $('saveBtn').disabled = !mark || !st;
+  $('shootBtn').disabled = !mark || shooting;
   $('saveBtn').textContent = mark ? 'Сохранить точку' : 'Тапни на кадре…';
 }
 
@@ -251,6 +263,31 @@ $('ceil').addEventListener('click', async e => {
     if (!confirm('Удалить эту запись потолка?')) return;
     calib.sector.ceiling.splice(+del, 1); if (await saveCalib()) render();
   } else if (go !== undefined){ const c = calib.sector.ceiling[+go]; aim(c.pan, c.tilt); }
+});
+document.querySelectorAll('[data-ms]').forEach(b => b.addEventListener('click', () => {
+  fireMs = +b.dataset.ms; document.querySelectorAll('[data-ms]').forEach(x => x.classList.toggle('sel', x === b));
+}));
+$('shootBtn').addEventListener('click', async () => {
+  if (!mark || shooting) return;
+  shooting = true; drawMarks(); $('shootInfo').textContent = 'наводюсь…';
+  const t0 = performance.now();
+  try {
+    const c = new AbortController(); const h = setTimeout(() => c.abort(), 20000);
+    const r = await (await fetch(`/api/shoot?x=${mark.x.toFixed(4)}&y=${mark.y.toFixed(4)}&ms=${fireMs}`, {signal: c.signal})).json();
+    clearTimeout(h);
+    const tt = ((performance.now() - t0) / 1000).toFixed(1);
+    let txt = `${r.pan}° / ${r.tilt}°`;
+    if (r.result === 'fired') {
+      txt = `💦 выстрел: ${txt} · навёлся за ${r.t_aim} с · вода пошла через ${r.t_fire} с после тапа (ответ ${tt} с)`;
+      if (r.near > 0.1) txt += ' · ⚠️ рядом нет точек калибровки — неточно';
+      toast('Выстрел!');
+    } else {
+      txt = `не выстрелил (${REASONS[r.result] || r.result}) · ${txt}`;
+      toast(REASONS[r.result] || ('Отказ: ' + r.result));
+    }
+    $('shootInfo').textContent = txt;
+  } catch(e){ $('shootInfo').textContent = 'нет ответа от сервера'; }
+  shooting = false; drawMarks();
 });
 loadCalib();
 </script>

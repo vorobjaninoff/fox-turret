@@ -181,6 +181,10 @@ function draw(){
 
 function onStatus(j){
   st = j; setLink(true);
+  if (j.rssi !== undefined) {  // сила Wi-Fi, dBm: ближе к нулю — лучше
+    const q = j.rssi >= -60 ? 'отлично' : j.rssi >= -70 ? 'хорошо' : j.rssi >= -80 ? 'слабо' : 'очень слабо';
+    $('linkTxt').textContent = `на связи · ${j.rssi} dBm (${q})`;
+  }
   // Цель с платы (например, сторож отправил в парковку) — если пользователь сейчас не управляет.
   if (!dragging && Date.now() - lastUserCmd > 1500) tgt = [j.target_pan, j.target_tilt];
   $('sPan').textContent = j.pan.toFixed(0)+'°';

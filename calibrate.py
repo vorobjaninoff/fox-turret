@@ -1,4 +1,5 @@
-"""Калибровка турели с телефона: кадр с камеры прицеливания + управление турелью + запись точек.
+"""Калибровка и ручная стрельба с телефона: кадр с камеры прицеливания + управление турелью + запись точек
++ режим «тапни на кадре → 🎯 Огонь сюда» (углы по калибровке, aim.py).
 
 Запуск (на десктопе, на время калибровки):
     .venv/bin/python calibrate.py          # потом на телефоне: http://<адрес компа>:8081
@@ -21,8 +22,9 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+from aim import Aimer
 from camera import load_camera_url, masked
 
 ROOT = Path(__file__).parent
@@ -53,9 +55,12 @@ class Frames(threading.Thread):
 
     def run(self):
         while True:
-            cmd = ["ffmpeg", "-v", "error", "-rtsp_transport", "tcp", "-i", self.url, "-an",
+            cmd = ["ffmpeg", "-v", "error", "-rtsp_transport", "tcp", "-timeout", "5000000",
+                   "-fflags", "nobuffer", "-flags", "low_delay", "-i", self.url, "-an",
                    "-vf", f"fps={FPS},scale={W}:{H}", "-q:v", "6", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"]
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+            self.at = max(self.at, time.time())  # отсчёт сторожа — с момента подключения
+            threading.Thread(target=self._watchdog, args=(p,), daemon=True).start()
             buf = b""
             while True:
                 chunk = p.stdout.read(65536)
@@ -75,6 +80,14 @@ class Frames(threading.Thread):
             p.wait()
             print("Камера: поток оборвался, переподключаюсь через 3 с")
             time.sleep(3)
+
+    def _watchdog(self, p):
+        while p.poll() is None:  # 10 с без кадров — ffmpeg завис: убить, run() переподключится
+            if time.time() - self.at > 10:
+                print("Камера: 10 с без кадров — перезапускаю поток")
+                p.kill()
+                return
+            time.sleep(1)
 
 
 def turret(base, cmd, query):
@@ -105,10 +118,36 @@ def valid(c):
     return True
 
 
+def shoot(base, aimer, x, y, ms):
+    """Точка кадра → углы по калибровке → навестись → выстрел. Возвращает итог и тайминги."""
+    t0 = time.time()
+    pan, tilt, near = aimer.angles(x, y)
+    res = {"pan": round(pan, 1), "tilt": round(tilt, 1), "near": round(near, 3)}
+    code, body = turret(base, "aim", f"pan={pan:.1f}&tilt={tilt:.1f}&speed=120")
+    s = json.loads(body)
+    if s.get("result") != "ok":
+        return {**res, "result": s.get("result", "no_turret")}
+    # Прошивка зажала прицел (вне сектора или за краем поворота) — вода ушла бы не туда, куда просили.
+    if abs(s["target_pan"] - pan) > 0.15 or abs(s["target_tilt"] - tilt) > 0.15:
+        return {**res, "result": "refused_out_of_reach", "target": [s["target_pan"], s["target_tilt"]]}
+    while time.time() - t0 < 15:
+        if abs(s["pan"] - s["target_pan"]) < 0.1 and abs(s["tilt"] - s["target_tilt"]) < 0.1:
+            break
+        time.sleep(0.05)
+        s = json.loads(turret(base, "status", "")[1])
+    t_arrive = time.time()
+    time.sleep(0.3)  # серва дотягивает и успокаивается, иначе струя смажется
+    code, body = turret(base, "fire", f"ms={ms}")
+    r = json.loads(body)
+    return {**res, "result": r.get("result"), "t_aim": round(t_arrive - t0, 2), "t_fire": round(time.time() - t0, 2)}
+
+
 class Handler(BaseHTTPRequestHandler):
     frames: Frames = None
     turret_url = ""
     lock = threading.Lock()
+    shoot_lock = threading.Lock()
+    aimer: Aimer = None
 
     def log_message(self, *a):
         pass
@@ -139,6 +178,23 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/calib":
             with self.lock:
                 return self.send(200, json.dumps(load_calib()).encode())
+        if u.path == "/api/shoot":
+            q = parse_qs(u.query)
+            try:
+                x, y = float(q["x"][0]), float(q["y"][0])
+                ms = int(q.get("ms", ["1000"])[0])
+            except (KeyError, ValueError):
+                return self.send(400, b'{"error":"need_x_y"}')
+            if not (0 <= x <= 1 and 0 <= y <= 1):
+                return self.send(400, b'{"error":"x_y_out_of_frame"}')
+            if not self.shoot_lock.acquire(blocking=False):
+                return self.send(409, b'{"result":"busy"}')
+            try:
+                r = shoot(self.turret_url, self.aimer, x, y, ms)
+            finally:
+                self.shoot_lock.release()
+            print(f"Выстрел в ({x:.3f}, {y:.3f}) → {r}")
+            return self.send(200, json.dumps(r).encode())
         if u.path.startswith("/t/") and u.path[3:] in TURRET_CMDS:
             code, body = turret(self.turret_url, u.path[3:], u.query)
             return self.send(code, body)
@@ -170,6 +226,7 @@ def main():
     Handler.frames = Frames(url)
     Handler.frames.start()
     Handler.turret_url = env("TURRET_URL", "http://turret.local").rstrip("/")
+    Handler.aimer = Aimer()
     print(f"Камера: {masked(url)}")
     print(f"Турель: {Handler.turret_url}  (если не отвечает — TURRET_URL=http://<IP турели> в .env)")
     print(f"Открывай на телефоне: http://<адрес этого компа>:{a.port}")

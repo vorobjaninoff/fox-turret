@@ -276,13 +276,13 @@ void sendStatus(int code, const char *result) {
   snprintf(buf, sizeof(buf),
            "{\"result\":\"%s\",\"pan\":%.1f,\"tilt\":%.1f,\"target_pan\":%.1f,\"target_tilt\":%.1f,"
            "\"speed\":%.0f,\"servos_on\":%s,"
-           "\"valve_open\":%s,\"cooldown_ms\":%u,\"temp_c\":%s,\"frost_block\":%s,\"in_sector\":%s,\"uptime_s\":%u,"
+           "\"valve_open\":%s,\"cooldown_ms\":%u,\"temp_c\":%s,\"frost_block\":%s,\"in_sector\":%s,\"rssi\":%d,\"uptime_s\":%u,"
            "\"pan_min\":%.0f,\"pan_max\":%.0f,\"tilt_min\":%.0f,\"tilt_max\":%.0f,"
            "\"park_pan\":%.0f,\"park_tilt\":%.0f,\"fire_max_ms\":%u,\"speed_min\":%.0f,\"speed_max\":%.0f}\n",
            result, curPan, curTilt, tgtPan, tgtTilt,
            defaultSpeed, servosOn ? "true" : "false",
            valveOpen ? "true" : "false", (unsigned)cooldownLeft(), tempStr,
-           frostBlocked() ? "true" : "false", inFireSector(curPan, curTilt) ? "true" : "false", (unsigned)(millis() / 1000),
+           frostBlocked() ? "true" : "false", inFireSector(curPan, curTilt) ? "true" : "false", (int)WiFi.RSSI(), (unsigned)(millis() / 1000),
            PAN_MIN, PAN_MAX, TILT_MIN, TILT_MAX, PAN_PARK, TILT_PARK, (unsigned)VALVE_MAX_MS,
            SPEED_MIN, SPEED_MAX);
   server.send(code, "application/json", buf);
