@@ -31,6 +31,7 @@ STILL_S = 0.5       # лиса должна почти стоять стольк
 STILL_PX = 25       # «почти стоять»: центр рамки сдвинулся не больше, px на кадре 1280×720
 LOST_S = 1.0        # трек не видно дольше — отбой
 SETTLE_S = 0.4      # ствол доехал — дать серве успокоиться
+ATTACH_S = 0.6      # плата не стреляет первые 0.5 с после захвата серв (refused_servos_settling) — ждём с запасом
 FIRE_MS = 1200      # длина струи
 FAR = 0.1           # до ближайшей точки калибровки дальше (доля кадра) — прицел — догадка
 MODES = ("off", "dry", "wet")
@@ -118,6 +119,7 @@ class AutoFire:
     def _engage(self, tid, t0):
         last_aim = 0
         pan = tilt = None
+        attached = None  # когда первый /aim захватил сервы
         while time.time() - t0 < ENGAGE_S:
             hist = self._last(tid)
             now = time.time()
@@ -131,6 +133,7 @@ class AutoFire:
             p, t, near = self.aimer.angles(cx / self.w, cy / self.h)
             if pan is None or (now - last_aim > 0.25 and (abs(p - pan) > 0.5 or abs(t - tilt) > 0.5)):
                 pan, tilt, last_aim = p, t, now
+                attached = attached or now
                 s = self._call(f"aim?pan={pan:.1f}&tilt={tilt:.1f}&speed={SPEED}")
                 if s.get("result") != "ok":
                     return {"result": s.get("result", "no_turret")}
@@ -144,12 +147,15 @@ class AutoFire:
             still = (hist[0][0] <= now - STILL_S and len(recent) >= 2
                      and max(abs(x - recent[-1][0]) + abs(y - recent[-1][1]) for x, y in recent) <= STILL_PX)
             seen = now - hist[-1][0] <= 0.3  # стреляем по лисе, которую видно сейчас, а не по месту, где она была
-            if arrived and still and seen and now - last_aim > SETTLE_S:
+            if arrived and still and seen and now - last_aim > SETTLE_S and now - attached > ATTACH_S:
                 shot = {"pan": round(pan, 1), "tilt": round(tilt, 1), "near": round(near, 3), "box": box,
                         "far": near > FAR}
                 if self.mode == "dry":
                     return {**shot, "result": "dry"}
                 f = self._call(f"fire?ms={FIRE_MS}")
+                if f.get("result") == "refused_servos_settling":  # плата ещё не готова — пробуем снова, всё перепроверив
+                    time.sleep(0.2)
+                    continue
                 return {**shot, "result": f.get("result", "no_turret")}
             time.sleep(0.1)
         return {"result": "timeout"}
