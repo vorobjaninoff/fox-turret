@@ -14,7 +14,10 @@ It took about two months on the calendar, but most of that was waiting: collecti
 foxes, waiting for parts. The actual hands-on work was a weekend or two: a day to build the electronics
 box, half a day for the turret, and evenings for the rest.
 
-`[TODO: 30–60 s video, first and second hit]`
+Videos:
+
+https://github.com/user-attachments/assets/180d6373-9407-4dc9-b747-7de8006d3178
+https://github.com/user-attachments/assets/d9e7bd31-28f1-4731-acba-9d5567f3acbd
 
 ## How it started
 
