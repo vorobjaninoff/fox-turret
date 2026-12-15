@@ -5,7 +5,7 @@
 Как служба (рядом с регистратором):
     systemd-run --user --unit=fox-portal -p Restart=always --working-directory=$PWD $PWD/.venv/bin/python portal.py
 
-Записи только показывает, ничего не удаляет. Ещё отдаёт страницы разметки (out/review_*.html → /review/<имя>)
+Записи только показывает, ничего не удаляет. Скачивание (?dl) отдаёт перекодированную копию (out/phone). Ещё отдаёт страницы разметки (out/review_*.html → /review/<имя>)
 и принимает с них ответы (→ dataset/review_db/phone/). Пароля нет — виден всем в домашней сети, наружу не торчит.
 /nofire — нарисовать пальцем зону «не стрелять» (nofire.json, читает регистратор) поверх живого кадра.
 """
@@ -13,6 +13,8 @@
 import argparse
 import json
 import re
+import subprocess
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +29,33 @@ DAY = re.compile(r"^\d{8}$")
 FILE = re.compile(r"^\d{6}_[a-z-]+\.(mp4|jpg)$")
 LIVE_JPG = Path("/dev/shm/fox_live.jpg")  # последний кадр регистратора
 TYPES = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".zip": "application/zip"}
+PHONE = ROOT / "out/phone"  # перекодированные копии для скачивания (живут сутки)
+PHONE_LOCK = threading.Lock()
+
+
+def phone_copy(src, name):
+    """Клип регистратора — склейка потока камеры как есть: метки времени кривые (повторы, «240 к/с»),
+    скачанный файл телефон не открывает. Перекодируем на видеокарте в ровные 15 к/с. None — не вышло."""
+    dst = PHONE / name
+    with PHONE_LOCK:  # Safari шлёт несколько запросов на один файл — кодируем один раз
+        if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+            return dst
+        PHONE.mkdir(parents=True, exist_ok=True)
+        for old in PHONE.glob("*.mp4"):
+            if old.stat().st_mtime < time.time() - 86400:
+                old.unlink()
+        tmp = dst.with_suffix(".tmp.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-an",
+                            "-vf", "scale=in_range=full:out_range=tv,format=yuv420p",  # камера пишет «полный» диапазон
+                            "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "28", "-b:v", "0",
+                            "-fps_mode", "cfr", "-r", "15",
+                            "-movflags", "+faststart", str(tmp)], capture_output=True, timeout=120)
+        if r.returncode:
+            print("перекодирование не вышло:", r.stderr.decode()[-300:], flush=True)
+            tmp.unlink(missing_ok=True)
+            return None
+        tmp.replace(dst)
+        return dst
 
 
 def days(out):
@@ -112,8 +141,13 @@ class Handler(BaseHTTPRequestHandler):
             elif parts[:2] == ["api", "events"] and len(parts) == 3 and DAY.match(parts[2]):
                 self.send(200, json.dumps(events(self.out, parts[2])).encode(), "application/json")
             elif parts[0] == "media" and len(parts) == 3 and DAY.match(parts[1]) and FILE.match(parts[2]):
-                dl = f"fox_{parts[1]}_{parts[2]}" if "dl" in parse_qs(u.query) else None
-                self.file(self.out / parts[1] / parts[2], dl)
+                src = self.out / parts[1] / parts[2]
+                if "dl" not in parse_qs(u.query):
+                    return self.file(src)
+                name = f"fox_{parts[1]}_{parts[2]}"
+                if src.suffix == ".mp4" and src.exists():
+                    src = phone_copy(src, name) or src
+                self.file(src, name)
             else:
                 self.send(404, b"not found", "text/plain")
         except (BrokenPipeError, ConnectionResetError):

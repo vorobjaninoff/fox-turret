@@ -175,10 +175,13 @@ class FireRule:
     (уверенность, размер) — только если не выполняются дольше grace: иначе один пропущенный кадр обнуляет
     подтверждение, и лиса в мерцающем треке не набирает секунду (fox_v3 на 01.12, 05:42).
     «Сдвинулся» — по максимальному смещению: лиса, ушедшая и вернувшаяся, всё равно двигалась.
-    Не чаще раза на трек."""
+    Не чаще раза на трек — если вода вылетела. Не вылетела (турель отказала, потеряла, не дождалась, занята) —
+    rearm(): через retry_s пауза снова набираем подтверждение, до retries раз (14.12: плата отказала, а лиса
+    потом 10 с стояла на месте, и никто не попробовал снова)."""
 
     def __init__(self, t, k=3, n=5, move=10, min_side=30, max_frac=0.45, dog_share=0.5, confirm=1.0,
-                 person_gap=5.0, grace=0.5, static=(), learn_s=300, dog_mem=10.0, nofire=None):
+                 person_gap=5.0, grace=0.5, static=(), learn_s=300, dog_mem=10.0, nofire=None,
+                 retries=3, retry_s=1.0):
         self.t, self.k, self.move, self.min_side, self.max_frac = t, k, move, min_side, max_frac
         self.dog_share, self.confirm, self.person_gap, self.grace = dog_share, confirm, person_gap, grace
         self.hist = defaultdict(lambda: deque(maxlen=n))
@@ -189,6 +192,49 @@ class FireRule:
         self.first = {}
         self.dog_mem, self.dogs, self.heirs = dog_mem, deque(), set()  # dogs: (время, рамка) собак
         self.nofire, self.zoned, self.new_zoned = nofire, set(), []  # зона «не стрелять» (nofire.py)
+        self.retries, self.retry_s, self.tries, self.hold = retries, retry_s, defaultdict(int), {}
+        self.state, self.trace, self.stats = {}, [], {}  # почему трек стреляет / не стреляет (для лога)
+
+    def rearm(self, tid, now):
+        """Вода не вылетела — трек снова может стрелять (после паузы и нового подтверждения). False — попытки кончились."""
+        self.tries[tid] += 1
+        if self.tries[tid] > self.retries:
+            return False
+        self.fired.discard(tid)
+        self.since.pop(tid, None)
+        self.hold[tid] = now + self.retry_s
+        return True
+
+    def _note(self, tid, st, cls, conf, now):
+        """Состояние трека в этом кадре. В trace — только смены (с уверенностью «лисы»); в stats — сколько
+        времени трек провёл в каждом состоянии. Треки, где лисы не было ни разу, не пишем."""
+        s = self.stats.get(tid)
+        if s is None:
+            if cls != "fox":
+                return
+            s = self.stats[tid] = {"t0": now, "last": now, "max": 0.0, "dur": defaultdict(float), "st": st}
+        s["dur"][s["st"]] += now - s["last"]
+        s["last"], s["st"] = now, st
+        if cls == "fox":
+            s["max"] = max(s["max"], conf)
+        if self.state.get(tid) != st:
+            self.state[tid] = st
+            self.trace.append((now, tid, st, round(conf, 2) if cls == "fox" else None))
+
+    def summaries(self, now, gone=3.0):
+        """Треки, которых не видно gone секунд: (tid, строка-итог). Только где «лиса» была уверенной (≥ порога)."""
+        out = []
+        for tid in [t for t, s in self.stats.items() if now - s["last"] > gone]:
+            s = self.stats.pop(tid)
+            self.state.pop(tid, None)
+            if s["max"] < self.t:
+                continue
+            total = max(s["last"] - s["t0"], 1e-6)
+            why = ", ".join(f"{WHY[k]} {100 * v / total:.0f}%" for k, v in sorted(s["dur"].items(), key=lambda kv: -kv[1])
+                            if v / total >= 0.05)
+            head = "был выстрел" if tid in self.fired or "fire" in s["dur"] else "без выстрела"
+            out.append((tid, f"трек {tid}: {total:.1f} с, лиса макс {s['max']:.2f} — {head}: {why or '—'}"))
+        return out
 
     def __call__(self, dets, now):
         if self.nofire is not None:
@@ -229,8 +275,12 @@ class FireRule:
             at_static = any(iou(box, z) > 0.5 for z in self.static)
             ok = (sum(self.hist[tid]) >= self.k and (tid in self.moved or not at_static)
                   and min(x2 - x1, y2 - y1) >= self.min_side)
-            if not safe or tid in self.fired:
+            if not safe or tid in self.fired or now < self.hold.get(tid, 0):
                 self.since.pop(tid, None)
+                why = ("big" if big else "dog_heir" if tid in self.heirs else "person_track" if v["person"]
+                       else "person" if now - self.last_person < self.person_gap else "done" if tid in self.fired
+                       else "hold" if now < self.hold.get(tid, 0) else "dog")
+                self._note(tid, why, cls, conf, now)
                 continue
             if ok:
                 self.since.setdefault(tid, now)
@@ -243,11 +293,23 @@ class FireRule:
                     if tid not in self.zoned:
                         self.zoned.add(tid)
                         self.new_zoned.append((tid, box))
+                    self._note(tid, "zone", cls, conf, now)
                     continue
                 self.fired.add(tid)
                 out.append((tid, [x1, y1, x2, y2]))
+                self._note(tid, "fire", cls, conf, now)
+                continue
+            self._note(tid, ("zone" if tid in self.zoned else "confirming") if tid in self.since else "low_conf" if sum(self.hist[tid]) < self.k
+                       else "static" if at_static and tid not in self.moved else "small", cls, conf, now)
         self.dogs.extend((now, b) for b in dog_now)
         return out
+
+
+WHY = {"confirming": "подтверждаем", "low_conf": "уверенность ниже порога", "static": "вечное место, ждём движения",
+       "small": "рамка мала", "big": "рамка огромная", "dog_heir": "родился на месте собаки",
+       "person_track": "в треке мелькал человек", "person": "человек в кадре недавно",
+       "dog": "в треке голоса «собака»", "done": "уже облит", "hold": "пауза перед повтором",
+       "zone": "зона «не стрелять»", "fire": "огонь"}
 
 
 def load_static(out_root):
@@ -285,7 +347,8 @@ def save_event(ev, buf, out_root):
     lst.unlink()
     if ev["best"] is not None:
         cv2.imwrite(str(dst / (name + ".jpg")), ev["best"], [cv2.IMWRITE_JPEG_QUALITY, 85])
-    meta = {k: ev[k] for k in ("start", "end", "tags", "fires", "zoned", "shots", "max_conf", "dets")}
+    meta = {k: ev[k] for k in ("start", "end", "tags", "fires", "zoned", "shots", "max_conf", "dets", "trace", "turret",
+                               "summary")}
     meta["tags"] = tags
     meta["clip_start"] = datetime.strptime(segs[0].stem, "%Y%m%d_%H%M%S").timestamp()
     (dst / (name + ".json")).write_text(json.dumps(meta))
@@ -362,6 +425,7 @@ def main():
                                  [round(v) for v in b.xyxy[0].tolist()]))
             fires = rule(dets, now)
             turret.update(dets, now)
+            turret.preaim({t: s for t, s in rule.since.items() if t not in rule.zoned}, now)
             if rule.new_static:
                 log(f"вечное место: {rule.new_static} — «лиса» стоит 5 минут, запоминаю")
                 save_static(out_root, rule.static)
@@ -372,7 +436,7 @@ def main():
 
             if trigger and ev is None:
                 ev = {"start": now, "end": now, "pre": args.pre, "post": args.post, "tags": set(), "fires": [], "zoned": [], "shots": [],
-                      "max_conf": {}, "dets": [], "best": None, "best_score": -1}
+                      "trace": [], "turret": [], "summary": [], "max_conf": {}, "dets": [], "best": None, "best_score": -1}
             if ev is not None:
                 if trigger:
                     ev["end"] = now
@@ -389,13 +453,28 @@ def main():
                     ev["fires"].append([round(now - ev["start"], 1), tid, xyxy])
                     went = turret.engage(tid, xyxy)
                     log(f"🦊💦 ВЫСТРЕЛ ({turret_mode if went else 'только лог'}): трек {tid}, рамка {xyxy}")
+                    if not went and turret_mode != "off" and rule.rearm(tid, now):
+                        log(f"↻ турель занята — трек {tid} попробуем ещё раз")
                     score += 10
                 for tid, res in turret.results():
                     ev["shots"].append([round(now - ev["start"], 1), tid, res])
                     log(f"🎯 турель, трек {tid}: {res}")
+                    if res.get("result") not in ("fired", "dry") and rule.rearm(tid, now):
+                        log(f"↻ вода не вылетела — трек {tid} попробуем ещё раз (попытка {rule.tries[tid] + 1})")
                 for tid, xyxy in zoned:
                     ev["zoned"].append([round(now - ev["start"], 1), tid, xyxy])
                     log(f"🚫 лиса в зоне «не стрелять»: трек {tid}, рамка {xyxy}")
+                ev["trace"] += [[round(t - ev["start"], 2), tid, st, cf] for t, tid, st, cf in rule.trace]
+            rule.trace = []
+            for t, tid, step in turret.steps():  # что делала турель (наводка заранее, доехал, клапан…)
+                log(f"   турель, трек {tid}: {step}")
+                if ev is not None:
+                    ev["turret"].append([round(t - ev["start"], 2), tid, step])
+            for tid, line in rule.summaries(now):
+                log(f"📋 {line}")
+                if ev is not None:
+                    ev["summary"].append(line)
+            if ev is not None:
                 if score > ev["best_score"]:
                     ev["best_score"], ev["best"] = score, r.plot() if animals else frame.copy()
                 quiet = now - ev["end"] > args.post
