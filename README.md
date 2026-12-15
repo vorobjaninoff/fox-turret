@@ -111,3 +111,7 @@ pio run -d firmware -e ota -t upload
 Footage, datasets and model weights aren't in the repo.
 
 Remote access is through Tailscale only. Don't port-forward these pages: they have no password.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
