@@ -111,7 +111,7 @@ if __name__ == "__main__":
     r.add_argument("root")
     r.add_argument("--days", nargs="+", required=True)
     r.add_argument("--fps", type=float, default=10)
-    r.add_argument("--model", default="runs/fox_v1/weights/best.pt")
+    r.add_argument("--model", default="runs/fox_m1/weights/best.pt")
     ru = sub.add_parser("rules")
     for p in (r, ru):
         p.add_argument("--out", default=str(OUT), help="файл с треками")

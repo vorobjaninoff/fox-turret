@@ -15,11 +15,12 @@
 //   3. Нет запросов от компа дольше WATCHDOG_MS -> клапан закрыт, парковка.
 //   4. Температура <= FROST_LIMIT_C -> стрелять отказываемся.
 //   5. При включении клапан закрыт первым же действием.
-//   6. (этап 3, ещё не сделано) Сектор стрельбы: вправо — соседский участок, там бывают дети.
-//      Граница поворота и потолок наклона — константы здесь, НЕ через /config. См. CLAUDE.md.
+//   6. Сектор стрельбы: по обе стороны — соседские участки, там бывают дети. Таблица TILT_CEILING
+//      «поворот → макс. наклон», её края — края поворота. Только константы здесь, НЕ через /config.
+//   7. Сервы отпущены или взяты меньше SERVO_SETTLE_MS назад -> стрелять отказываемся.
 //
 // Обновление по воздуху (OTA): pio run -d firmware -e ota -t upload (пароль — OTA_PASS в secrets.h,
-// на компе — переменная TURRET_OTA_PASS). На время заливки клапан закрыт, сервы отпущены.
+// сборка берёт его сама, см. ota_auth.py). На время заливки клапан закрыт, сервы отпущены.
 //
 // Сервы: после выстрела турель паркуется, постояв в парковке — сервы «отпускаются»
 // (без сигнала они не гудят и не греются). Последняя позиция хранится в памяти платы,
@@ -351,28 +352,6 @@ const char *tryFire(long requestedMs) {
   return "fired";
 }
 
-// ВРЕМЕННО (12.12.2026, отладка MOSFET): клапан тогглом — /valve?open=1 / /valve?open=0.
-// Страховки остаются: мороз, потолок VALVE_TEST_MAX_MS, сторож связи. Убрать после отладки.
-const uint32_t VALVE_TEST_MAX_MS = 30000;
-void handleValveTest() {
-  touch();
-  if (server.arg("open") != "1") {
-    closeValve();
-    return sendStatus(200, "valve_closed");
-  }
-  if (valveOpen) return sendStatus(409, "refused_already_firing");
-  if (const char *r = servoRefusal()) return sendStatus(409, r);
-  if (frostBlocked()) return sendStatus(409, "refused_frost");
-  if (!inFireSector(curPan, curTilt) || !inFireSector(tgtPan, tgtTilt)) return sendStatus(409, "refused_sector");
-  valveDuration = VALVE_TEST_MAX_MS;
-  valveOpenedAt = millis();
-  valveOpen = true;
-  valveFailsafe.once_ms(VALVE_TEST_MAX_MS, closeValve);
-  digitalWrite(PIN_VALVE, HIGH);
-  Serial.println("ТЕСТ: клапан открыт (тоггл)");
-  sendStatus(200, "valve_open");
-}
-
 void handleFire() {
   touch();
   const char *r = tryFire(server.arg("ms").toInt());
@@ -554,7 +533,6 @@ void setup() {
   server.on("/aim", handleAim);
   server.on("/park", handlePark);
   server.on("/fire", handleFire);
-  server.on("/valve", handleValveTest);  // ВРЕМЕННО, см. handleValveTest
   server.on("/config", handleConfig);
   server.onNotFound([]() { server.send(404, "text/plain", "unknown command\n"); });
   server.begin();

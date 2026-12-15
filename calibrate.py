@@ -1,14 +1,13 @@
-"""Калибровка и ручная стрельба с телефона: кадр с камеры прицеливания + управление турелью + запись точек
-+ режим «тапни на кадре → 🎯 Огонь сюда» (углы по калибровке, aim.py).
+"""Ручная стрельба с телефона: кадр с камеры прицеливания, «тапни на кадре → 🎯 Огонь сюда»
+(углы по калибровке calibration.json, aim.py).
 
 Запуск (на десктопе, служба fox-calibrate):
     .venv/bin/python calibrate.py          # потом на телефоне: http://<адрес компа>:8081
 Кадр берётся у регистратора (/dev/shm/fox_live.jpg) — камера не любит второе подключение к stream1.
-Без регистратора (например, с Мака): --rtsp — своё подключение к камере.
+Без регистратора: --rtsp — своё подключение к камере.
 
-Как калибровать: открыть клапан (тест-тоггл), пальцем навести струю на место на газоне, тапнуть на кадре,
-куда падает вода, «Сохранить точку». 8–10 точек по всему двору. Там же — граница к соседям и потолок наклона
-(таблица «поворот → макс. наклон», потом вписываем константами в прошивку). Всё пишется в calibration.json.
+Запись точек калибровки и потолка наклона (кнопки, тоггл клапана) убрана 15.12.2026 — турель откалибрована.
+Перенесли турель/камеру — снимать заново: старая страница и тоггл /valve есть в git до этого коммита.
 
 Адрес турели — TURRET_URL в .env (по умолчанию http://turret.local). Кадры 1280×720 — как у регистратора;
 точки хранятся в долях кадра (0…1), чтобы не зависеть от разрешения.
@@ -30,11 +29,10 @@ from aim import Aimer
 from camera import load_camera_url, masked
 
 ROOT = Path(__file__).parent
-CALIB = ROOT / "calibration.json"
 PAGE = ROOT / "calibrate.html"
 LIVE_JPG = Path("/dev/shm/fox_live.jpg")  # последний кадр регистратора (recorder.py, share_live)
 W, H, FPS = 1280, 720, 4
-TURRET_CMDS = {"status", "aim", "park", "valve", "fire"}
+TURRET_CMDS = {"status", "park"}  # стрельба — только через /api/shoot (по калибровке)
 
 
 def env(key, default):
@@ -118,23 +116,6 @@ def turret(base, cmd, query):
         return 502, json.dumps({"result": "no_turret", "error": str(e)}).encode()
 
 
-def load_calib():
-    if CALIB.exists():
-        return json.loads(CALIB.read_text())
-    return {"frame": [W, H], "points": [], "sector": {}}
-
-
-def valid(c):
-    if not isinstance(c, dict) or not isinstance(c.get("points"), list) or not isinstance(c.get("sector"), dict):
-        return False
-    for p in c["points"]:
-        if not all(isinstance(p.get(k), (int, float)) for k in ("x", "y", "pan", "tilt")):
-            return False
-        if not (0 <= p["x"] <= 1 and 0 <= p["y"] <= 1):
-            return False
-    return True
-
-
 def shoot(base, aimer, x, y, ms):
     """Точка кадра → углы по калибровке → навестись → выстрел. Возвращает итог и тайминги."""
     t0 = time.time()
@@ -165,7 +146,6 @@ def shoot(base, aimer, x, y, ms):
 class Handler(BaseHTTPRequestHandler):
     frames = None  # SharedFrame или Frames
     turret_url = ""
-    lock = threading.Lock()
     shoot_lock = threading.Lock()
     aimer: Aimer = None
 
@@ -195,9 +175,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Frame-Age", f"{time.time() - at:.1f}")
             self.end_headers()
             return self.wfile.write(jpg)
-        if u.path == "/api/calib":
-            with self.lock:
-                return self.send(200, json.dumps(load_calib()).encode())
         if u.path == "/api/shoot":
             q = parse_qs(u.query)
             try:
@@ -219,23 +196,6 @@ class Handler(BaseHTTPRequestHandler):
             code, body = turret(self.turret_url, u.path[3:], u.query)
             return self.send(code, body)
         self.send(404, b'{"error":"not_found"}')
-
-    def do_POST(self):
-        if urlparse(self.path).path != "/api/calib":
-            return self.send(404, b'{"error":"not_found"}')
-        try:
-            c = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-        except ValueError:
-            return self.send(400, b'{"error":"bad_json"}')
-        if not valid(c):
-            return self.send(400, b'{"error":"bad_calibration"}')
-        c["frame"] = [W, H]
-        c["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        with self.lock:
-            tmp = CALIB.with_suffix(".tmp")
-            tmp.write_text(json.dumps(c, ensure_ascii=False, indent=1))
-            tmp.replace(CALIB)  # атомарно: оборванная запись не испортит файл
-        self.send(200, b'{"ok":true}')
 
 
 def main():

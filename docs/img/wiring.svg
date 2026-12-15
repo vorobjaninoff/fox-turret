@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 780" width="1000" height="780">
+<style>
+.t { font: 13px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1d2320; }
+.ts { font: 11.5px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; fill: #5d6661; }
+.tb { font: 600 13.5px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1d2320; }
+.part { fill: #e9ece8; stroke: #1d2320; stroke-width: 1.4; }
+.enclosure { fill: none; stroke: #5d6661; stroke-width: 1.5; stroke-dasharray: 7 5; }
+.w { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.w12 { stroke: #cf3a2c; } .w6 { stroke: #dd7a12; } .w5 { stroke: #8657cf; } .w33 { stroke: #138f80; }
+.gnd { stroke: #5f6670; } .sig { stroke: #2b67cf; stroke-width: 2.2; }
+.dot { stroke: none; }
+.gx { fill: #ffffff; stroke: #1d2320; stroke-width: 1.4; }
+</style>
+<rect width="100%" height="100%" fill="#ffffff"/>
+
+    <!-- outside: power, all at home -->
+    <rect class="part" x="16" y="30" width="150" height="50" rx="6"/>
+    <text class="tb" x="28" y="52">PSU 12V 5A</text><text class="ts" x="28" y="70">barrel jack</text>
+    <path class="w w12" d="M110 80 V100"/>
+    <rect class="part" x="80" y="100" width="60" height="24" rx="4"/>
+    <text class="ts" x="96" y="117">5A</text>
+    <text class="ts" x="146" y="117">fuse</text>
+    <path class="w w12" d="M110 124 V226 H198"/>
+    <path class="w gnd" d="M56 80 V246 H198"/>
+    <text class="ts" x="118" y="160">~3 m cable</text><text class="ts" x="118" y="175">H07RN-F 2×1.5</text>
+    <text class="ts" x="20" y="300">GX12 2-pin: power</text>
+    <!-- enclosure -->
+    <rect class="enclosure" x="206" y="16" width="562" height="608" rx="10"/>
+    <text class="ts" x="220" y="36">IP67 BOX 150×150×90</text>
+    <rect class="gx" x="198" y="214" width="18" height="44" rx="4"/>
+
+    <path class="w w12" d="M216 226 H320"/>
+
+    <!-- + splice: input, XL1, XL2, Wago -->
+    <path class="w w12" d="M320 226 V72 H350 M320 172 H350 M320 226 V300 H330"/>
+    <circle class="dot" cx="320" cy="172" r="4.5" fill="#cf3a2c"/><circle class="dot" cx="320" cy="226" r="4.5" fill="#cf3a2c"/>
+    <text class="ts" x="326" y="132">+ splice</text>
+
+    <!-- − splice: input, XL1, XL2, MOSFET − -->
+    <path class="w gnd" d="M216 246 H240 M240 92 V560 H520 V484 H500 M240 92 H350 M240 196 H350"/>
+    <circle class="dot" cx="240" cy="196" r="4.5" fill="#5f6670"/><circle class="dot" cx="240" cy="246" r="4.5" fill="#5f6670"/>
+    <text class="ts" x="248" y="420">− splice</text>
+
+    <!-- XL4015 #1 -->
+    <rect class="part" x="350" y="50" width="150" height="62" rx="6"/>
+    <text class="tb" x="362" y="72">XL4015 #1 → 6.0V</text>
+    <text class="ts" x="362" y="90">+ 1000 µF on output</text>
+    <text class="ts" x="362" y="105">lower deck</text>
+    <!-- XL4015 #2 -->
+    <rect class="part" x="350" y="150" width="150" height="62" rx="6"/>
+    <text class="tb" x="362" y="172">XL4015 #2 → 5.0V</text>
+    <text class="ts" x="362" y="190">for the ESP32</text>
+    <text class="ts" x="362" y="205">upper deck</text>
+
+    <!-- XL1 out → servos -->
+    <path class="w w6" d="M500 72 H768 M722 72 V152 H768"/>
+    <circle class="dot" cx="722" cy="72" r="4.5" fill="#dd7a12"/>
+    <path class="w gnd" d="M500 92 H768 M736 92 V172 H768"/>
+    <circle class="dot" cx="736" cy="92" r="4.5" fill="#5f6670"/>
+    <text class="ts" x="508" y="66">+6V</text><text class="ts" x="508" y="108">− out</text>
+
+    <!-- XL2 out → ESP -->
+    <path class="w w5" d="M500 172 H530 V270 H560"/>
+    <path class="w gnd" d="M500 196 H520 V296 H560"/>
+
+    <!-- Wago -->
+    <rect class="part" x="330" y="280" width="80" height="56" rx="6"/>
+    <text class="tb" x="340" y="302">Wago</text><text class="ts" x="340" y="320">+12V valve</text>
+    <path class="w w12" d="M410 296 H425 V420"/>
+    <path class="w w12" d="M370 336 V580 H748 V472 H768"/>
+
+    <!-- ESP32 -->
+    <rect class="part" x="560" y="226" width="130" height="190" rx="8"/>
+    <text class="tb" x="572" y="248">ESP32</text>
+    <text class="ts" x="566" y="274">5V</text>
+    <text class="ts" x="566" y="300">GND</text>
+    <text class="ts" x="566" y="394">GND</text>
+    <text class="ts" x="684" y="274" text-anchor="end">G18</text>
+    <text class="ts" x="684" y="300" text-anchor="end">G19</text>
+    <text class="ts" x="684" y="326" text-anchor="end">3.3V</text>
+    <text class="ts" x="684" y="344" text-anchor="end">GND</text>
+    <text class="ts" x="684" y="362" text-anchor="end">G4</text>
+    <text class="ts" x="684" y="388" text-anchor="end">G23</text>
+
+    <!-- servo signals -->
+    <path class="w sig" d="M690 270 H704 V112 H768"/>
+    <path class="w sig" d="M690 296 H712 V192 H768"/>
+
+    <!-- sensor (through the wall, no connector) -->
+    <path class="w w33" d="M690 322 H800"/>
+    <path class="w gnd" d="M690 340 H800"/>
+    <path class="w sig" d="M690 358 H800"/>
+    <rect x="762" y="312" width="12" height="56" rx="3" fill="#ffffff" stroke="#5d6661" stroke-dasharray="3 3"/>
+
+    <!-- MOSFET -->
+    <rect class="part" x="350" y="420" width="150" height="80" rx="6"/>
+    <text class="tb" x="362" y="444">MOSFET D4184</text>
+    <text class="ts" x="362" y="462">opto-isolated</text>
+    <text class="ts" x="362" y="492">PWM</text><text class="ts" x="428" y="492">GND</text>
+    <text class="ts" x="430" y="416">+</text>
+    <text class="ts" x="506" y="452">LOAD</text><text class="ts" x="506" y="480">−</text>
+    <path class="w" style="stroke:#1d2320" d="M500 456 H768"/>
+    <!-- control side from ESP -->
+    <path class="w sig" d="M690 384 H714 V530 H380 V500"/>
+    <path class="w gnd" d="M560 390 H540 V518 H440 V500"/>
+
+    <!-- connectors on right wall -->
+    <rect class="gx" x="760" y="60" width="18" height="64" rx="4"/>
+    <rect class="gx" x="760" y="140" width="18" height="64" rx="4"/>
+    <rect class="gx" x="760" y="444" width="18" height="40" rx="4"/>
+
+    <!-- external parts -->
+    <path class="w w6" d="M778 72 H800"/><path class="w gnd" d="M778 92 H800"/><path class="w sig" d="M778 112 H800"/>
+    <rect class="part" x="800" y="54" width="186" height="72" rx="6"/>
+    <text class="tb" x="812" y="76">PAN servo (DS3218)</text><text class="ts" x="812" y="96">+6V · GND · signal G18</text><text class="ts" x="812" y="114">GX12 3-pin</text>
+
+    <path class="w w6" d="M778 152 H800"/><path class="w gnd" d="M778 172 H800"/><path class="w sig" d="M778 192 H800"/>
+    <rect class="part" x="800" y="134" width="186" height="72" rx="6"/>
+    <text class="tb" x="812" y="156">TILT servo (DS3218)</text><text class="ts" x="812" y="176">+6V · GND · signal G19</text><text class="ts" x="812" y="194">GX12 3-pin</text>
+
+    <rect class="part" x="800" y="300" width="186" height="80" rx="6"/>
+    <text class="tb" x="812" y="322">DS18B20 sensor</text><text class="ts" x="812" y="340">breakout with pull-up</text><text class="ts" x="812" y="356">3.3V · GND · data G4</text><text class="ts" x="812" y="372">probe via box wall</text>
+
+    <path class="w" style="stroke:#1d2320" d="M778 456 H800"/><path class="w w12" d="M778 472 H800"/>
+    <rect class="part" x="800" y="430" width="186" height="80" rx="6"/>
+    <text class="tb" x="812" y="452">12V NC solenoid valve</text><text class="ts" x="812" y="470">− to LOAD · + from Wago</text><text class="ts" x="812" y="486">1N4007 diode right</text><text class="ts" x="812" y="501">on the coil terminals</text>
+    <text class="ts" x="784" y="530">GX12 2-pin: valve</text>
+  
+<path d="M16 654 h26" stroke="#cf3a2c" stroke-width="4"/><text class="ts" x="50" y="658">+12 V</text><path d="M16 674 h26" stroke="#dd7a12" stroke-width="4"/><text class="ts" x="50" y="678">+6.0 V servos</text><path d="M16 694 h26" stroke="#8657cf" stroke-width="4"/><text class="ts" x="50" y="698">+5.0 V ESP32</text><path d="M16 714 h26" stroke="#138f80" stroke-width="4"/><text class="ts" x="50" y="718">+3.3 V sensor</text><path d="M16 734 h26" stroke="#5f6670" stroke-width="4"/><text class="ts" x="50" y="738">ground</text><path d="M16 754 h26" stroke="#2b67cf" stroke-width="4"/><text class="ts" x="50" y="758">signals</text><path d="M16 774 h26" stroke="#1d2320" stroke-width="4"/><text class="ts" x="50" y="778">valve − (switched by the MOSFET)</text>
+</svg>

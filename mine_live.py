@@ -3,7 +3,7 @@
 Запуск:
     .venv/bin/python mine_live.py 20261202 20261203 --list dataset/live_round.txt
 
-Из каждого события — кадры раз в 0.5 с, где fox_v2 что-то видит (≥ --conf), равномерно по событию,
+Из каждого события — кадры раз в 0.5 с, где модель что-то видит (≥ --conf), равномерно по событию,
 не больше --per-event (длинный визит лисы — до --per-long). События «только движение» не берём.
 Кадры → dataset/candidates/<день>_<час>_live_<ЧЧММСС>_t<номер>.jpg, рамки → candidates.jsonl (как mine.py).
 """
@@ -38,7 +38,7 @@ def frames(clip):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("days", nargs="+", help="папки footage/live/<ГГГГММДД>")
-    ap.add_argument("--model", default=str(ROOT / "runs/fox_v2/weights/best.pt"))
+    ap.add_argument("--model", default=str(ROOT / "runs/fox_m1/weights/best.pt"))
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--per-event", type=int, default=12)
     ap.add_argument("--per-long", type=int, default=40, help="для событий длиннее минуты")

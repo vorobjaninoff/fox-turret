@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 630" width="700" height="630">
+<style>
+.t { font: 13px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1d2320; }
+.ts { font: 11.5px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; fill: #5d6661; }
+.tb { font: 600 13px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1d2320; }
+.metal { fill: #dfe3e0; stroke: #1d2320; stroke-width: 1.3; }
+.servo { fill: #2d3330; stroke: #1d2320; stroke-width: 1.3; }
+.st { font: 600 12px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #ffffff; }
+.ring { fill: #c9a227; stroke: #1d2320; stroke-width: 1.2; }
+.lead-line { stroke: #5d6661; stroke-width: 1; fill: none; }
+.load { stroke: #cf3a2c; stroke-width: 3; fill: none; stroke-dasharray: 8 5; }
+.torque { stroke: #2b67cf; stroke-width: 2.5; fill: none; }
+.hose { stroke: #138f80; stroke-width: 6; fill: none; stroke-linecap: round; }
+.wood { fill: #e2c79c; stroke: #1d2320; stroke-width: 1.3; }.brass { fill: #d4a93a; stroke: #1d2320; stroke-width: 1.3; }</style>
+<rect width="100%" height="100%" fill="#ffffff"/>
+
+        <defs>
+          <marker id="arL" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#cf3a2c"/></marker>
+          <marker id="arT" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#2b67cf"/></marker>
+          <marker id="arD" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#5d6661"/></marker>
+        </defs>
+
+        <!-- plywood base + uprights -->
+        <rect class="wood" x="150" y="510" width="400" height="22"/>
+        <text class="ts" x="560" y="526">base (plywood)</text>
+        <rect class="wood" x="205" y="392" width="26" height="118"/>
+        <rect class="wood" x="469" y="392" width="26" height="118"/>
+        <path class="lead-line" d="M205 450 L140 450"/><text class="ts" x="16" y="454">plywood uprights</text>
+
+        <!-- fixed lower plate -->
+        <rect class="metal" x="180" y="384" width="340" height="8"/>
+        <path class="lead-line" d="M180 388 L140 412"/><text class="ts" x="16" y="410">lower plate</text><text class="ts" x="16" y="424">(fixed)</text>
+
+        <!-- pan servo hanging under lower plate -->
+        <rect class="metal" x="304" y="392" width="6" height="30"/><rect class="metal" x="390" y="392" width="6" height="30"/>
+        <rect class="metal" x="298" y="420" width="104" height="8"/>
+        <rect class="servo" x="314" y="404" width="72" height="92" rx="3"/>
+        <text class="st" x="324" y="452">servo</text><text class="st" x="324" y="468">PAN</text>
+        <rect x="344" y="366" width="12" height="38" fill="#2d3330" stroke="#1d2320" stroke-width="1"/>
+
+        <!-- lazy susan -->
+        <rect class="ring" x="222" y="378" width="66" height="6"/><rect class="ring" x="412" y="378" width="66" height="6"/>
+        <circle cx="255" cy="372" r="5" fill="#ffffff" stroke="#1d2320" stroke-width="1.2"/>
+        <circle cx="445" cy="372" r="5" fill="#ffffff" stroke="#1d2320" stroke-width="1.2"/>
+        <rect class="ring" x="222" y="361" width="66" height="6"/><rect class="ring" x="412" y="361" width="66" height="6"/>
+        <path class="lead-line" d="M222 372 L140 372"/><text class="ts" x="16" y="368">lazy-susan bearing</text><text class="ts" x="16" y="382">(carries the weight)</text>
+        <!-- pan horn under platform -->
+        <rect x="318" y="361" width="64" height="8" rx="3" fill="#2d3330" stroke="#1d2320" stroke-width="1"/>
+
+        <!-- rotating platform -->
+        <rect class="metal" x="196" y="351" width="308" height="10"/>
+        <path class="lead-line" d="M196 354 L100 336"/><text class="ts" x="16" y="326">platform</text><text class="ts" x="16" y="340">(rotates)</text>
+
+        <!-- tilt servo lying on platform, bracket on the right -->
+        <rect class="servo" x="300" y="286" width="150" height="65" rx="3"/>
+        <text class="st" x="372" y="316">servo</text><text class="st" x="372" y="332">TILT</text>
+        <rect class="metal" x="450" y="270" width="12" height="81"/>
+        <path class="lead-line" d="M462 290 L560 280"/><text class="ts" x="568" y="276">angle bracket:</text><text class="ts" x="568" y="290">servo to platform</text>
+
+        <!-- U-bracket front ear around the horn; clamp sits right on its top -->
+        <path class="metal" d="M310 150 H350 V318 A20 20 0 0 1 310 318 Z"/>
+        <circle cx="330" cy="318" r="14" fill="#2d3330" stroke="#1d2320" stroke-width="1"/>
+        <g fill="#ffffff"><circle cx="330" cy="308" r="2"/><circle cx="330" cy="328" r="2"/><circle cx="320" cy="318" r="2"/><circle cx="340" cy="318" r="2"/></g>
+        <circle cx="330" cy="318" r="3" fill="#cf3a2c"/>
+        <path class="lead-line" d="M310 220 L140 200"/><text class="ts" x="16" y="190">U-bracket,</text><text class="ts" x="16" y="204">ear on the TILT horn</text>
+        <path class="lead-line" d="M333 321 L560 352"/><text class="ts" x="568" y="350">tilt axis</text><text class="ts" x="568" y="364">(towards you)</text>
+
+        <!-- nozzle in clamp on top -->
+        <rect class="brass" x="232" y="106" width="58" height="18" rx="3"/>
+        <rect class="brass" x="290" y="98" width="250" height="34" rx="4"/>
+        <rect x="318" y="92" width="24" height="58" rx="4" fill="#2d3330" stroke="#1d2320" stroke-width="1"/>
+        <text class="ts" x="300" y="84">clamp straight on the bracket</text>
+        <text class="ts" x="548" y="112">nozzle</text>
+        <!-- centre of gravity -->
+        <circle cx="330" cy="115" r="8" fill="#ffffff" stroke="#1d2320" stroke-width="1.4"/>
+        <path d="M330 107 A8 8 0 0 1 338 115 H330 Z M330 123 A8 8 0 0 1 322 115 H330 Z" fill="#1d2320"/>
+
+        <!-- lever arm: CG high above the tilt axis -->
+        <path d="M338 115 H600 M340 318 H600" stroke="#5d6661" stroke-width="1" stroke-dasharray="3 4"/>
+        <path d="M592 121 V312" stroke="#5d6661" stroke-width="1.2" marker-start="url(#arD)" marker-end="url(#arD)"/>
+        <text class="ts" x="600" y="200">lever</text><text class="ts" x="600" y="214">~10 cm</text><text class="ts" x="600" y="228">(by eye)</text>
+
+        <!-- load path -->
+                <path class="load" d="M330 126 V292" marker-end="url(#arL)"/>
+        <path class="load" d="M474 300 V344" marker-end="url(#arL)"/>
+        <path class="load" d="M266 356 V374" marker-end="url(#arL)"/>
+        <path class="load" d="M218 396 V502" marker-end="url(#arL)"/>
+        <text class="ts" x="356" y="152" style="fill:#cf3a2c">weight (the hose balances it)</text>
+
+        <!-- torques -->
+        <path class="torque" d="M306 300 A30 30 0 0 1 352 296" marker-end="url(#arT)"/>
+        <path class="torque" d="M322 478 A28 8 0 1 0 378 478" marker-end="url(#arT)"/>
+        <path class="lead-line" d="M314 486 L140 494"/><text class="ts" x="16" y="490" style="fill:#2b67cf">PAN servo:</text><text class="ts" x="16" y="504" style="fill:#2b67cf">rotation only</text>
+
+        <!-- hose -->
+        <path class="hose" d="M178 552 C168 480, 190 420, 205 345 S172 250, 198 180 S220 120, 232 115"/>
+                <text class="ts" x="196" y="550">hose: big loop straight to the nozzle</text>
+      
+<path d="M16 574 h26" stroke="#cf3a2c" stroke-width="4" stroke-dasharray="8 5"/><text class="ts" x="50" y="578">load path: nozzle → bracket → TILT shaft → platform → bearing → uprights</text><path d="M16 594 h26" stroke="#2b67cf" stroke-width="4"/><text class="ts" x="50" y="598">servo torque</text><path d="M16 614 h26" stroke="#138f80" stroke-width="4"/><text class="ts" x="50" y="618">hose</text>
+</svg>

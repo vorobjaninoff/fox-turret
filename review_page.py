@@ -4,7 +4,7 @@
     .venv/bin/python review_page.py --only 20261111 --focus 20261111:1737-1747 -o review.html
 
 В страницу зашиваются вырезки зверей (по рамкам из dataset/candidates/).
-Ответы человек сохраняет в базу артефакта, оттуда их забирает import_review.py.
+Ответы человек сохраняет в базу артефакта, её выгрузка — dataset/review_db/ (берёт make_dataset.py).
 """
 
 import argparse
