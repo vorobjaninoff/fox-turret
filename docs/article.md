@@ -1,8 +1,12 @@
 # I built a turret that sprays foxes (and not my dogs)
 
-![28 Dec, 14:27: a fox on the garden wall in broad daylight. 0.85 s after the turret decides, the water hits it](img/hit_daylight.gif)
+<p>
+  <img src="img/hit_daylight.gif" width="49%" alt="28 Dec, 14:27, turret camera: a fox on the garden wall in broad daylight; 0.85 s after the turret decides, the water hits it">
+  <img src="img/hit_daylight_low.gif" width="49%" alt="The same moment from a low camera: the fox walks right past the lens, then bolts across the garden">
+</p>
 
-*28 Dec, 14:27. A fox on the garden wall in broad daylight, 0.85 s from "that's a fox" to water.*
+*28 Dec, 14:27. A fox on the garden wall in broad daylight, 0.85 s from "that's a fox" to water.
+Left: the turret's camera. Right: a low camera, as the fox walks past the lens and then leaves in a hurry.*
 
 At 05:42 on a December morning a fox jumped off my garden wall onto the gravel by the back fence. Two
 seconds later a jet of cold water hit it, and it was gone.
@@ -237,11 +241,6 @@ Other things that helped:
   harmless.
 
 ## Hits
-
-The daylight hit from the top of the post (28 Dec, 14:27), seen from a low camera. The fox walks right
-past the lens, and then leaves in a hurry:
-
-<img src="img/hit_daylight_low.gif" width="70%" alt="The same daylight hit from a low camera: the fox walks right past the lens, then bolts across the garden">
 
 Score for 14–29 Dec: **19 shots, 14 of them at foxes.** Every fox shot landed on or right next to
 the fox, and it left the garden. Sometimes it comes back an hour later and gets another one.
