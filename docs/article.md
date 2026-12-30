@@ -1,7 +1,5 @@
 # I built a turret that sprays foxes (and not my dogs)
 
-> DRAFT. `[TODO: …]` marks things to fill in or check before publishing.
-
 ![28 Dec, 14:27: a fox on the garden wall in broad daylight. 0.85 s after the turret decides, the water hits it](img/hit_daylight.gif)
 
 *28 Dec, 14:27. A fox on the garden wall in broad daylight, 0.85 s from "that's a fox" to water.*
@@ -302,7 +300,6 @@ I'm not an engineer. I can solder and use a multimeter. Without an AI assistant 
 this, or at least not this quickly. Most of the code, the firmware and the debugging was done with
 Claude Code: I described what I wanted and made the calls, and it wrote the code and explained every
 command. It ran the training and the evaluation, and it labelled frames for me to check.
-`[TODO: your own words here — what worked, what didn't]`
 
 ## What's next
 
@@ -310,6 +307,6 @@ command. It ran the training and the evaluation, and it labelled frames for me t
 - leading a moving fox, now that latency is ~0.6 s instead of the 2 s I assumed;
 - the "born a dog, stays a dog" rule for crouching Pomeranians;
 - keep a track alive through short gaps, so a walking fox doesn't restart confirmation every second;
-- a daylight session to re-measure the firing sector with the new nozzle;
+- a daylight session to re-measure the firing sector with the new nozzle.
 
-Code and specs: `[TODO: repo link once public]`
+Code, firmware and specs: [README](../README.md).
