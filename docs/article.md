@@ -2,6 +2,10 @@
 
 > DRAFT. `[TODO: …]` marks things to fill in or check before publishing.
 
+![28 Dec, 14:27: a fox on the garden wall in broad daylight. 0.85 s after the turret decides, the water hits it](img/hit_daylight.gif)
+
+*28 Dec, 14:27. A fox on the garden wall in broad daylight, 0.85 s from "that's a fox" to water.*
+
 At 05:42 on a December morning a fox jumped off my garden wall onto the gravel by the back fence. Two
 seconds later a jet of cold water hit it, and it was gone.
 
@@ -10,15 +14,14 @@ seconds later a jet of cold water hit it, and it was gone.
 That was the second hit. The first was the day before. This post is about how a non-engineer with a
 soldering iron, a gaming PC and an AI coding assistant got there.
 
+The camera has been watching the garden around the clock since 2 December, and the turret has been
+shooting since the 13th. In those two and a half weeks: **19 shots. 14 foxes, 2 wicker baskets,
+my own dog twice, and me once.** I crouched in the garden in a hooded jacket with a backpack, and
+the model decided my hood was a fox. Details below.
+
 It took about two months on the calendar, but most of that was waiting: collecting footage, waiting for
 foxes, waiting for parts. The actual hands-on work was a weekend or two: a day to build the electronics
 box, half a day for the turret, and evenings for the rest.
-
-Videos:
-
-https://github.com/user-attachments/assets/180d6373-9407-4dc9-b747-7de8006d3178
-
-https://github.com/user-attachments/assets/d9e7bd31-28f1-4731-acba-9d5567f3acbd
 
 ## How it started
 
@@ -124,7 +127,7 @@ Full spec table: [README](../README.md#specs). Parts list: [parts.md](parts.md).
 I started with an open-vocabulary YOLO model ("find a fox") on old camera clips. It found foxes, and it
 also found foxes in my dogs, the cat, a brick, a garden Buddha and steam from the boiler flue.
 
-So: our own model, our own data, in five labelling rounds:
+So: our own model, our own data, in seven labelling rounds so far:
 
 1. Pull frames with animals out of weeks of night footage.
 2. Label them: fox / dog / person / cat. Claude did the labelling. All I did was swipe through the few
@@ -142,15 +145,20 @@ Lessons from this part:
 - **Single frames are noise.** Here's my model, fairly sure it's looking at foxes:
 
   <p>
-    <img src="img/spitz_butt.jpg" width="32%" alt="Pomeranian's fluffy backside by a Buddha statue, labelled fox 0.90">
-    <img src="img/spitz_stare.jpg" width="32%" alt="Pomeranian staring at the camera, labelled fox 0.84">
-    <img src="img/spitz_stack.jpg" width="32%" alt="Two Pomeranians stacked on the path, labelled fox 0.78">
+    <img src="img/spitz_butt.jpg" width="24%" alt="Pomeranian's fluffy backside by a Buddha statue, labelled fox 0.90">
+    <img src="img/spitz_stare.jpg" width="24%" alt="Pomeranian staring at the camera, labelled fox 0.84">
+    <img src="img/spitz_stack.jpg" width="24%" alt="Two Pomeranians stacked on the path, labelled fox 0.78">
+    <img src="img/me_fox.jpg" width="24%" alt="Me from behind, hood up, crouching in the garden, labelled fox 0.52">
   </p>
 
   From left to right: a fluffy backside (fox 0.90, the top "fox" score in two weeks of recordings), a
   fox that stares back, and a two-headed fox. All three are Pomeranians, under the garden lights at
   night. Each was "fox" only for a moment: over the whole visit, the same track was "dog" in 83–97 %
   of frames. So the decision has to be made per *animal*, over time.
+
+  The fourth one is me, from behind, hood up, crouching by the grill: fox 0.52. That one did get
+  water, because the model never once said "person". Since then the training set has people crouching
+  with backpacks in it.
 
 ## Deciding to shoot
 
@@ -220,8 +228,8 @@ stream was the problem (I'd guessed 1.5–2.5 s). Then I measured it with the je
 
 The last line was the easy win. Now the turret **pre-aims**: while the rule is still confirming, the
 servos are already engaged and follow the fox without water. If the fox isn't confirmed, the turret
-quietly parks. On the bench this cut decision → water from 0.96 s to ~0.1 s.
-`[TODO: confirm on a live fox]`
+quietly parks. On live foxes decision → water is now 0.15–2 s, median ~0.8 s. Most of what's left is the turret
+waiting for the fox to stand still (see below).
 
 Other things that helped:
 
@@ -230,18 +238,63 @@ Other things that helped:
   shooting at a running fox is a guaranteed miss. Frequent misses just teach foxes that the noise is
   harmless.
 
-## First hits
+## Hits
 
-- **14 Dec, 16:37, dusk.** Fox at the far left fence, by a pot. The turret had already tried a minute
-  earlier, but the board refused to fire because the servos had only just been engaged. The fox stayed
-  around, the system confirmed it again on its own, and this time the water landed 0.86 s after
-  confirmation.
-  `[TODO: frame from first_hit_20261214_163750.mp4]`
+The daylight hit from the top of the post (28 Dec, 14:27), seen from a low camera. The fox walks right
+past the lens, and then leaves in a hurry:
+
+<img src="img/hit_daylight_low.gif" width="70%" alt="The same daylight hit from a low camera: the fox walks right past the lens, then bolts across the garden">
+
+Score for 14–29 Dec: **19 shots, 14 of them at foxes.** Every fox shot landed on or right next to
+the fox, and it left the garden. Sometimes it comes back an hour later and gets another one.
+
+The first two hits:
+
+- **14 Dec, 16:37, dusk.** Fox at the far left fence, by a pot. A minute earlier the board had refused
+  to fire because the servos had only just been engaged. The system confirmed the fox again on its own,
+  and this time the water landed 0.86 s after confirmation.
+
+  https://github.com/user-attachments/assets/180d6373-9407-4dc9-b747-7de8006d3178
+
 - **15 Dec, 05:42.** The fox first sat on the right wall, inside the no-fire zone, and was ignored.
-  Then it jumped down to the back wall. It was confirmed at 19.8 s into the clip, the water came 0.96 s
-  later, and it landed on the fox.
+  Then it jumped down to the back wall, and the water came 0.96 s after confirmation.
 
-So far: 4 engagements, 2 shots, 2 hits, 0 spitzes, 0 people. `[TODO: update before publishing]`
+  https://github.com/user-attachments/assets/d9e7bd31-28f1-4731-acba-9d5567f3acbd
+
+Since then it has become routine:
+
+![Two more hits: fox confirmed, water, water, fox gone](img/hits_gallery.jpg)
+
+## Fails
+
+Five of the 19 shots went to the wrong target. Plus the foxes that got away.
+
+**A wicker basket, twice.** In daylight the model gives it "fox" 0.4–0.6. The tracker starts a new
+track every second or two, so it never stays long enough to become a "static place".
+
+![The turret attacks a wicker basket in daylight](img/fail_wicker.jpg)
+
+**Lusya, twice.** A walking Pomeranian is a "dog". A crouching one, from above at night, is a fox 0.8
+for long enough to outvote all the "dog" frames before it. Retraining fixed the night the model had
+seen, but not a new one. So the next fix is a rule: a track that started out as a dog stays a dog.
+
+![Lusya starts as a dog, crouches, becomes a fox and gets wet](img/fail_lyusya.jpg)
+
+**Me, once.** See the hood above.
+
+**The fox that got away.** The tracker kept losing it, and every new track has to be confirmed from
+zero.
+
+![The fox crosses the garden and is on the wall before any track is confirmed](img/fail_got_away.jpg)
+
+**My own bug.** Right after a hit, the turret switched to a second track and sent "park" to the board
+while the water was still on. Now the turret stays busy for 2.5 s after a shot.
+
+![A hit, then the barrel swings home with the water still on](img/fail_park.jpg)
+
+The firing sector on the board saved Lusya once: the turret tried eight times, and every time the
+aim was clamped at the edge of the sector. The same sector also let one fox go, because it was
+standing right at the edge.
 
 ## Building it with an AI assistant
 
@@ -255,6 +308,8 @@ command. It ran the training and the evaluation, and it labelled frames for me t
 
 - a short side-to-side sweep instead of a straight burst;
 - leading a moving fox, now that latency is ~0.6 s instead of the 2 s I assumed;
-- another labelling round: a far sitting spitz, a brick, and a corner IR light that blinds the model;
+- the "born a dog, stays a dog" rule for crouching Pomeranians;
+- keep a track alive through short gaps, so a walking fox doesn't restart confirmation every second;
+- a daylight session to re-measure the firing sector with the new nozzle;
 
 Code and specs: `[TODO: repo link once public]`
